@@ -1,0 +1,24 @@
+# Rodi Vision - dependencias de Python
+# Instalar: pip install -r requirements.txt
+
+# Contratos de datos (core/schemas.py)
+pydantic>=2
+
+# Backend (api/main.py)
+fastapi
+uvicorn[standard]
+python-multipart        # subida de fotos y vídeos
+
+# IA: Gemini (N2, N5)
+google-genai
+python-dotenv           # leer GEMINI_API_KEY desde .env
+
+# Visión (N3, N5)
+opencv-python-headless
+numpy
+pillow
+
+# Informes (N4, N5)
+jinja2
+
+# Nota: el N5 necesita ffmpeg instalado en el sistema
