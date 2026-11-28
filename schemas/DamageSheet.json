@@ -1,0 +1,248 @@
+{
+  "$defs": {
+    "Damage": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "part": {
+          "$ref": "#/$defs/Part"
+        },
+        "type": {
+          "$ref": "#/$defs/DamageType"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "default": "low"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "frame_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "segundo del vídeo",
+          "title": "Frame S"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "[x, y, w, h] normalizado 0..1",
+          "title": "Bbox"
+        },
+        "photo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Photo"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        }
+      },
+      "required": [
+        "id",
+        "part",
+        "type"
+      ],
+      "title": "Damage",
+      "type": "object"
+    },
+    "DamageType": {
+      "enum": [
+        "scratch",
+        "dent",
+        "crack",
+        "broken",
+        "rim_scuff",
+        "paint",
+        "other"
+      ],
+      "title": "DamageType",
+      "type": "string"
+    },
+    "InspectionKind": {
+      "enum": [
+        "entry",
+        "exit"
+      ],
+      "title": "InspectionKind",
+      "type": "string"
+    },
+    "Part": {
+      "enum": [
+        "front_bumper",
+        "rear_bumper",
+        "hood",
+        "trunk",
+        "roof",
+        "windshield",
+        "rear_window",
+        "front_left_door",
+        "front_right_door",
+        "rear_left_door",
+        "rear_right_door",
+        "front_left_fender",
+        "front_right_fender",
+        "rear_left_fender",
+        "rear_right_fender",
+        "left_mirror",
+        "right_mirror",
+        "front_left_wheel",
+        "front_right_wheel",
+        "rear_left_wheel",
+        "rear_right_wheel",
+        "headlight_left",
+        "headlight_right",
+        "taillight_left",
+        "taillight_right",
+        "other"
+      ],
+      "title": "Part",
+      "type": "string"
+    },
+    "Severity": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "Vehicle": {
+      "properties": {
+        "plate": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plate"
+        },
+        "brand": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brand"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "km": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Km"
+        }
+      },
+      "title": "Vehicle",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "kind": {
+      "const": "damage_sheet",
+      "default": "damage_sheet",
+      "title": "Kind",
+      "type": "string"
+    },
+    "vehicle": {
+      "$ref": "#/$defs/Vehicle"
+    },
+    "inspection": {
+      "$ref": "#/$defs/InspectionKind",
+      "default": "entry"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "source_video": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Video"
+    },
+    "damages": {
+      "items": {
+        "$ref": "#/$defs/Damage"
+      },
+      "title": "Damages",
+      "type": "array"
+    }
+  },
+  "required": [
+    "vehicle",
+    "created_at"
+  ],
+  "title": "DamageSheet",
+  "type": "object"
+}
