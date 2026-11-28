@@ -1,8 +1,10 @@
-# datos de Rodi: no subir a GitHub
-/data/
 
 __pycache__/
-*.pyc
-.venv/
-.env
 .DS_Store
+.env
+.venv/
+*.pyc
+/data/
+# datos de Rodi: no subir a GitHub
+data/
+debug/
