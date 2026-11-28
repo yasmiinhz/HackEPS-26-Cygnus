@@ -69,6 +69,8 @@ REGLAS IMPORTANTES
 - Cuidado con falsos positivos: gotas de agua, suciedad, reflejos (sobre todo en coches blancos o con
   sol) y líneas de diseño de la carrocería NO son daños. Pero ante una duda razonable, inclúyelo con
   confianza baja o media en vez de omitirlo: el recepcionista lo revisará con el cliente.
+- Con poca luz o de noche, NO afirmes abolladuras salvo que el reflejo se deforme claramente: las
+  sombras parecen deformaciones. En ese caso, confianza baja.
 - Cuando encuentres un golpe, revisa con lupa las piezas vecinas: grietas en los bordes, deformaciones que
   continúan hacia la aleta o el portón, marcas cerca de logotipos. Cada pieza afectada es un daño aparte,
   todos con el mismo número de "grupo" (1, 2, ...). Un daño independiente lleva "grupo": null.
@@ -87,6 +89,7 @@ RESPONDE SOLO CON ESTE JSON (sin texto antes ni después):
       "tipo": "...", "descripcion": "frase corta en castellano para el cliente",
       "confianza": "alta|media|baja", "t_inicio": 0.0, "t_fin": 0.0, "grupo": 1 o null}}
   ],
+  "iluminacion": "buena|regular|mala (mala = de noche o tan oscuro que no se distinguen bien los reflejos)",
   "sin_danos": ["SOLO zonas generales revisadas y limpias, de entre: frontal, capo, techo, lunas, lateral_izquierdo, lateral_derecho, trasera"],
   "notas": ["limitaciones del vídeo: resolución, reflejos, zonas tapadas..."]
 }}
@@ -111,6 +114,37 @@ def _cliente():
     if not clave:
         raise RuntimeError("Falta GEMINI_API_KEY en el .env")
     return genai.Client(api_key=clave)
+
+
+MAX_MB_SIN_COMPRIMIR = float(os.getenv("N5_MAX_MB", "20"))
+
+
+def preparar_video(ruta: Path) -> Path:
+    """Si el vídeo es grande (p. ej. grabado con la cámara del iPhone), lo reduce a 720p y 10 fps
+    con ffmpeg antes de enviarlo a Gemini: sube mucho más rápido y Gemini solo mira unos pocos fps.
+    Los tiempos del vídeo no cambian. Si no hay ffmpeg, se usa el original."""
+    import shutil
+    import subprocess
+
+    tam_mb = ruta.stat().st_size / 1e6
+    if tam_mb <= MAX_MB_SIN_COMPRIMIR:
+        return ruta
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print(f"[N5] vídeo de {tam_mb:.0f} MB sin comprimir: instala ffmpeg (brew install ffmpeg) para que vaya más rápido", flush=True)
+        return ruta
+    salida = ruta.with_name(ruta.stem + "_gemini.mp4")
+    t0 = time.time()
+    cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", str(ruta),
+           "-vf", "scale=-2:720,fps=10", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+           "-pix_fmt", "yuv420p", "-an", str(salida)]
+    try:
+        subprocess.run(cmd, check=True, timeout=180)
+        print(f"[N5] vídeo comprimido de {tam_mb:.0f} MB a {salida.stat().st_size / 1e6:.0f} MB en {time.time() - t0:.0f} s", flush=True)
+        return salida
+    except Exception as e:
+        print(f"[N5] no se pudo comprimir ({e}); se envía el original", flush=True)
+        return ruta
 
 
 def _subir_video(cliente, ruta: Path):
@@ -234,14 +268,64 @@ def _a_ficha(datos: dict, id_video: str, tramos: Optional[list[dict]] = None) ->
     )
 
 
-def _config(types):
+THINKING = os.getenv("N5_THINKING", "").strip().lower()  # "", "low", "medium", "high"
+
+
+def _config(types, con_thinking: bool = True):
     opciones = dict(response_mime_type="application/json", temperature=0.2)
     if ALTA_RESOLUCION:
         try:
-            return types.GenerateContentConfig(**opciones, media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH)
+            opciones["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_HIGH
         except Exception:  # SDK sin esta opción
             pass
+    if THINKING and con_thinking:
+        try:  # menos razonamiento = respuesta más rápida (medir con eval.n5 si pierde calidad)
+            opciones["thinking_config"] = types.ThinkingConfig(thinking_level=THINKING)
+        except Exception:
+            print("[N5] este SDK no admite thinking_level; se ignora N5_THINKING", flush=True)
     return types.GenerateContentConfig(**opciones)
+
+
+UMBRAL_OSCURO = float(os.getenv("N5_UMBRAL_OSCURO", "75"))  # brillo medio 0-255
+
+
+def brillo_medio(ruta: Path, muestras: int = 12) -> Optional[float]:
+    """Brillo medio de unos cuantos fotogramas repartidos por el vídeo (0 = negro, 255 = blanco)."""
+    try:
+        import cv2
+
+        cap = cv2.VideoCapture(str(ruta))
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        valores = []
+        for i in range(muestras):
+            if total:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / muestras))
+            ok, img = cap.read()
+            if ok:
+                valores.append(float(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).mean()))
+        cap.release()
+        return sum(valores) / len(valores) if valores else None
+    except Exception:
+        return None
+
+
+def _ajustar_por_luz(ficha: FichaN5, brillo: Optional[float], iluminacion: Optional[str] = None) -> None:
+    """De noche o con poca luz, las abolladuras no se pueden afirmar: pasan a confianza baja.
+    Se activa si el vídeo es oscuro (brillo medio) o si Gemini dice que la iluminación es mala."""
+    oscuro = brillo is not None and brillo < UMBRAL_OSCURO
+    if not oscuro and (iluminacion or "").lower() != "mala":
+        return
+    bajadas = 0
+    for d in ficha.danos:
+        if d.tipo == "abolladura" and d.confianza != "baja":
+            d.confianza = "baja"
+            d.estado = "Pendiente de verificar"
+            bajadas += 1
+    ficha.notas.append(
+        "Vídeo con poca luz: las posibles abolladuras se marcan como pendientes de verificar, "
+        "porque las sombras y los reflejos pueden parecer deformaciones."
+        + (f" ({bajadas} afectada{'s' if bajadas != 1 else ''})" if bajadas else "")
+    )
 
 
 def analizar_n5(ruta_video: str | Path, tramos: Optional[list[dict]] = None) -> FichaN5:
@@ -250,8 +334,10 @@ def analizar_n5(ruta_video: str | Path, tramos: Optional[list[dict]] = None) -> 
     id_video = ruta.stem
     cliente = _cliente()
     fichero = None
+    t0 = time.time()
     try:
-        fichero = _subir_video(cliente, ruta)
+        fichero = _subir_video(cliente, preparar_video(ruta))
+        print(f"[N5] vídeo subido y procesado por Gemini en {time.time() - t0:.0f} s", flush=True)
         prompt = PROMPT.replace("{contexto_tramos}", _contexto_tramos(tramos))
         from google.genai import types
 
@@ -263,13 +349,20 @@ def analizar_n5(ruta_video: str | Path, tramos: Optional[list[dict]] = None) -> 
         except Exception:  # versión del SDK sin video_metadata: vídeo tal cual
             parte_video = fichero
 
-        respuesta = cliente.models.generate_content(
-            model=MODELO,
-            contents=[parte_video, prompt],
-            config=_config(types),
-        )
+        try:
+            respuesta = cliente.models.generate_content(
+                model=MODELO, contents=[parte_video, prompt], config=_config(types))
+        except Exception as e:
+            if not THINKING:
+                raise
+            print(f"[N5] la API no aceptó N5_THINKING={THINKING} ({type(e).__name__}); se repite sin él", flush=True)
+            respuesta = cliente.models.generate_content(
+                model=MODELO, contents=[parte_video, prompt], config=_config(types, con_thinking=False))
+        print(f"[N5] análisis de Gemini ({MODELO}) terminado en {time.time() - t0:.0f} s", flush=True)
         datos = _extraer_json(respuesta.text or "")
-        return _a_ficha(datos, id_video, tramos)
+        ficha = _a_ficha(datos, id_video, tramos)
+        _ajustar_por_luz(ficha, brillo_medio(ruta), datos.get("iluminacion"))
+        return ficha
     except Exception as e:  # nunca romper el flujo de la app: ficha vacía con el error
         return FichaN5(id=id_video, errores=[f"N5 falló: {type(e).__name__}: {e}"])
     finally:

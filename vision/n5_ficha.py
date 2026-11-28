@@ -9,6 +9,7 @@ Pasos 2-6 del pipeline: a partir de la FichaN5 (paso 1, vision/n5_360.py):
 
 Uso (desde la raíz del repo):
     python -m vision.n5_ficha data/elisenda.mp4
+    python -m vision.n5_ficha VIDEO FICHA.json   # rehace la ficha de otro análisis (p. ej. de la app)
 Usa eval/salidas/elisenda.json si existe (no vuelve a analizar el vídeo) y escribe
 eval/fichas/elisenda/ficha.html con sus imágenes.
 """
@@ -18,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
@@ -106,8 +109,9 @@ def t_central(d: Dano) -> float:
 # ---------------------------------------------------------------------------
 
 
-def localizar_gemini(img, d: Dano) -> Optional[tuple[float, float, float, float]]:
-    """Pide a Gemini la caja del daño. Devuelve (x1, y1, x2, y2) en 0-1 o None."""
+def localizar_gemini(img, d: Dano):
+    """Una sola llamada a Gemini (modelo rápido) que localiza el daño Y verifica si se ve de verdad.
+    Devuelve (caja, veredicto): caja = (x1, y1, x2, y2) en 0-1 o None; veredicto = "si" | "no" | "dudoso"."""
     from dotenv import load_dotenv
     from google import genai
     from google.genai import types
@@ -116,26 +120,46 @@ def localizar_gemini(img, d: Dano) -> Optional[tuple[float, float, float, float]
     cliente = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
     ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])
     if not ok:
-        return None
+        return None, "dudoso"
     prompt = (
-        f"En esta foto de un coche hay este desperfecto: «{d.descripcion}» ({zona_texto(d)}). "
-        "Localízalo y responde SOLO con JSON: {\"box_2d\": [ymin, xmin, ymax, xmax]} con coordenadas "
-        "normalizadas de 0 a 1000. Si no se ve en la foto, responde {\"box_2d\": null}."
+        f"Eres perito de un taller. En esta foto de un coche se ha anotado este desperfecto: «{d.descripcion}» "
+        f"({zona_texto(d)}).\n"
+        "1) ¿Se ve REALMENTE en esta foto? Sé estricto: reflejos, sombras, gotas, suciedad o líneas de diseño "
+        "de la carrocería NO son desperfectos. Responde \"si\" si se ve claramente, \"no\" si no hay ningún "
+        "desperfecto en esa zona, \"dudoso\" si no se puede asegurar.\n"
+        "2) Si se ve (o es dudoso), dónde está, como caja [ymin, xmin, ymax, xmax] normalizada de 0 a 1000.\n"
+        "Responde SOLO con JSON: {\"visible\": \"si|no|dudoso\", \"box_2d\": [ymin, xmin, ymax, xmax] o null}"
     )
     r = cliente.models.generate_content(
-        model=os.getenv("GEMINI_MODEL", "gemini-4-hydrogen"),
+        model=os.getenv("N5_MODELO_CAJAS", "gemini-4-hydrogen"),  # tarea fácil: modelo rápido
         contents=[types.Part.from_bytes(data=jpg.tobytes(), mime_type="image/jpeg"), prompt],
         config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
     )
     texto = (r.text or "").strip()
     datos = json.loads(texto[texto.find("{"): texto.rfind("}") + 1])
+    veredicto = str(datos.get("visible", "dudoso")).strip().lower().replace("í", "i")
+    if veredicto not in ("si", "no", "dudoso"):
+        veredicto = "dudoso"
     caja = datos.get("box_2d")
     if not caja or len(caja) != 4:
-        return None
+        return None, veredicto
     ymin, xmin, ymax, xmax = [max(0.0, min(1000.0, float(v))) / 1000 for v in caja]
     if xmax <= xmin or ymax <= ymin:
-        return None
-    return (xmin, ymin, xmax, ymax)  # nuestro formato: x1, y1, x2, y2
+        return None, veredicto
+    return (xmin, ymin, xmax, ymax), veredicto  # nuestro formato: x1, y1, x2, y2
+
+
+def aplicar_verificacion(d: Dano, veredicto: Optional[str], ficha: FichaN5) -> None:
+    """Un daño Confirmado que no se aprecia en su fotograma pasa a Pendiente de verificar.
+    - "no": siempre.
+    - "dudoso": solo si su confianza no era alta (los de confianza alta se mantienen: el
+      fotograma elegido puede no ser el mejor momento del vídeo)."""
+    if d.estado != "Confirmado" or veredicto in (None, "si"):
+        return
+    if veredicto == "no" or (veredicto == "dudoso" and d.confianza != "alta"):
+        d.estado = "Pendiente de verificar"
+        motivo = "no se aprecia en el fotograma" if veredicto == "no" else "no se aprecia con claridad en el fotograma"
+        ficha.notas.append(f"El punto {d.n} pasa a pendiente de verificar: {motivo}.")
 
 
 def _marcar(img, caja_px, n: int, grosor: int):
@@ -245,16 +269,36 @@ def generar_ficha(
     if portada is not None:
         cv2.imwrite(str(carpeta / "portada.jpg"), portada)
 
-    detalles = []
-    for d in ficha.danos:
-        img = fotograma(video, t_central(d))
-        item = {"d": d, "zona": zona_texto(d), "general": None, "zoom": None}
-        if img is not None:
-            if d.bbox is None and localizar is not None:
+    t0 = time.time()
+    imagenes = {d.n: fotograma(video, t_central(d)) for d in ficha.danos}
+
+    # Cajas de todos los daños a la vez (antes, una detrás de otra: era lo más lento)
+    pendientes = [d for d in ficha.danos if d.bbox is None and imagenes[d.n] is not None]
+    if localizar is not None and pendientes:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futuros = {pool.submit(localizar, imagenes[d.n], d): d for d in pendientes}
+            for futuro in as_completed(futuros):
+                d = futuros[futuro]
                 try:
-                    d.bbox = localizar(img, d)
+                    resultado = futuro.result()
                 except Exception as e:  # sin caja: se enseña el fotograma sin círculo
                     ficha.notas.append(f"No se pudo localizar el daño {d.n} en la imagen ({type(e).__name__}).")
+                    continue
+                # localizar puede devolver solo la caja o (caja, veredicto)
+                if isinstance(resultado, tuple) and len(resultado) == 2 and isinstance(resultado[1], str):
+                    d.bbox, veredicto = resultado
+                    aplicar_verificacion(d, veredicto, ficha)
+                else:
+                    d.bbox = resultado
+    bajados = sum(1 for n in ficha.notas if "pasa a pendiente de verificar" in n)
+    print(f"[N5] {len(pendientes)} daños localizados y verificados en {time.time() - t0:.0f} s"
+          f" ({bajados} pasan a pendiente)", flush=True)
+
+    detalles = []
+    for d in ficha.danos:
+        img = imagenes[d.n]
+        item = {"d": d, "zona": zona_texto(d), "general": None, "zoom": None}
+        if img is not None:
             general, zoom = dibujar(img, d.bbox, d.n)
             cv2.imwrite(str(carpeta / f"dano_{d.n}_general.jpg"), general)
             item["general"] = f"dano_{d.n}_general.jpg"
@@ -285,7 +329,17 @@ if __name__ == "__main__":
         print("Uso: python -m vision.n5_ficha data/elisenda.mp4")
         sys.exit(1)
     ruta = Path(sys.argv[1])
-    guardada = RAIZ / "eval" / "salidas" / f"{ruta.stem}.json"
+    guardada = Path(sys.argv[2]) if len(sys.argv) > 2 else RAIZ / "eval" / "salidas" / f"{ruta.stem}.json"
+    if len(sys.argv) > 2:  # ficha existente: se borran cajas, estados y notas añadidas para rehacerlas
+        datos = json.loads(guardada.read_text(encoding="utf-8"))
+        for dd in datos.get("danos", []):
+            dd["bbox"], dd["estado"] = None, None
+        datos["notas"] = [n for n in datos.get("notas", []) if "pasa a pendiente de verificar" not in n]
+        ficha = FichaN5.model_validate(datos)
+        print(f"Rehaciendo la ficha a partir de {guardada}")
+        salida = generar_ficha(ruta, ficha, carpeta=RAIZ / "eval" / "fichas" / f"{ruta.parent.name}_{ruta.stem}")
+        print(f"Ficha generada: {salida}")
+        sys.exit(0)
     if guardada.exists():
         ficha = FichaN5.model_validate_json(guardada.read_text(encoding="utf-8"))
         print(f"Usando el análisis guardado en {guardada}")

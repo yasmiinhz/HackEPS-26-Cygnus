@@ -201,8 +201,8 @@ function montarFlancos() {
         state.neumaticos[pos].n2 = n2;
         $('[name=medida]', card).value = medidaDe(n2);
         $('[name=dot]', card).value = n2.dot?.codigo ?? '';
-        const errores = n2.errores?.length ? ` · ${n2.errores.length} aviso(s)` : '';
-        setEstado(card, `Leído (${n2.confianza ?? '?'})${errores}`, n2.errores?.length ? 'busy' : 'ok');
+        if (n2.errores?.length) setEstado(card, n2.errores[0], 'busy');
+        else setEstado(card, `Leído (confianza ${n2.confianza ?? '?'})`, 'ok');
       } catch (e) {
         setEstado(card, 'Error: rellena a mano', 'err');
       }
@@ -243,7 +243,8 @@ function montarBandas() {
         const n3 = await api('POST', `/inspeccion/${state.id}/banda/${pos}`, fd);
         state.neumaticos[pos].n3 = n3;
         ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = n3.profundidad_mm?.[z] ?? ''; });
-        setEstado(card, `Medido (${n3.confianza ?? '?'})`, 'ok');
+        if (n3.errores?.length) setEstado(card, n3.errores[0], 'busy');
+        else setEstado(card, `Medido (confianza ${n3.confianza ?? '?'})`, 'ok');
       } catch (e) {
         setEstado(card, 'Error: mide a mano', 'err');
       }
@@ -312,7 +313,9 @@ function irATramo(i) {
 function empezarGrabacion() {
   rec.chunks = []; rec.tramos = []; rec.blob = null;
   const mime = mimeSoportado();
-  rec.recorder = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
+  // ~2,5 Mbps: calidad de sobra para ver daños y un vídeo de 45 s pesa unos 15 MB (sube mucho más rápido)
+  const opciones = { videoBitsPerSecond: 2_500_000, ...(mime ? { mimeType: mime } : {}) };
+  rec.recorder = new MediaRecorder(rec.stream, opciones);
   rec.recorder.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
   rec.recorder.onstop = () => {
     rec.blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || 'video/webm' });
@@ -342,11 +345,15 @@ async function enviarVideo(fichero, tramos) {
   const fd = new FormData();
   fd.append('video', fichero, fichero.name || `vuelta360.${(fichero.type || '').includes('mp4') ? 'mp4' : 'webm'}`);
   if (tramos?.length) fd.append('tramos', JSON.stringify(tramos));
-  $('#danos').innerHTML = '<article class="card"><span class="muted">Analizando el vídeo… puede tardar un poco.</span></article>';
+  const t0 = Date.now();
+  const pinta = () => { $('#danos').innerHTML = `<article class="card"><span class="state busy">Analizando el vídeo con IA y preparando la ficha… ${mmss((Date.now() - t0) / 1000)}</span><p class="muted">Suele tardar 1–2 minutos. Mientras, puedes revisar los neumáticos.</p></article>`; };
+  pinta(); const reloj = setInterval(pinta, 1000);
   try {
     state.ficha = await api('POST', `/inspeccion/${state.id}/video360`, fd);
+    clearInterval(reloj);
     pintarDanos();
   } catch (e) {
+    clearInterval(reloj);
     $('#danos').innerHTML = `<article class="card"><span class="state err">Error al analizar: ${e.message}</span></article>`;
   }
 }
@@ -362,7 +369,8 @@ function pintarDanos() {
       <header class="card-h"><b>${f.danos.length} desperfecto(s)</b><span class="muted">${f.vehiculo?.modelo ?? ''} ${f.vehiculo?.color ?? ''}</span></header>
       <table class="tabla"><tr><th>Nº</th><th>Zona</th><th>Estado</th></tr>${filas}</table>
       ${f.sin_danos?.length ? `<p class="muted">Sin daños apreciables en: ${f.sin_danos.join(', ')}.</p>` : ''}
-      ${f.ficha_url ? `<a class="btn small" href="${API + f.ficha_url}" target="_blank">Ver ficha PDF</a>` : ''}
+      ${f.errores?.length ? `<p class="state err">${f.errores.join(' · ')}</p>` : ''}
+      ${f.ficha_url ? `<a class="btn small" href="${API + f.ficha_url}" target="_blank">Ver ficha de entrada</a>` : ''}
     </article>`;
 }
 

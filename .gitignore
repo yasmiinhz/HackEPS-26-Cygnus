@@ -12,3 +12,6 @@ eval/salidas/
 eval/salidas_v1/
 eval/salidas_v2/
 eval/fichas/
+
+# subidas y fichas de la app (datos de clientes)
+datos_app/
