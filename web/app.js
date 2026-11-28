@@ -124,7 +124,9 @@ function chip(estado) {
 
 function medidaDe(n2) {
   if (!n2 || n2.ancho_mm == null) return '';
-  return `${n2.ancho_mm}/${n2.perfil_pct ?? '?'} ${n2.construccion ?? ''}${n2.llanta_pulgadas ?? '?'} ${n2.indice_carga ?? ''}${n2.codigo_velocidad ?? ''}`.trim();
+  const carga = n2.indice_carga != null && n2.indice_carga_2 != null
+    ? `${n2.indice_carga}/${n2.indice_carga_2}` : (n2.indice_carga ?? '');
+  return `${n2.ancho_mm}/${n2.perfil_pct ?? '?'} ${n2.construccion ?? ''}${n2.llanta_pulgadas ?? '?'} ${carga}${n2.codigo_velocidad ?? ''}`.trim();
 }
 
 function mmss(seg) {

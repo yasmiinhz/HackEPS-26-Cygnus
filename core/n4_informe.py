@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -120,6 +121,14 @@ def antiguedad_desde_dot(dot: Any, hoy: date) -> tuple[Optional[int], list[str]]
             return None, []
 
     codigo = str(dot).strip()
+    if not codigo.isdigit():
+        # Texto escrito a mano: "DOT 4B2X 3423", "34 23", "4B2X3423" -> la fecha del final
+        solo_cifras = re.sub(r"\D", "", codigo)
+        grupos = [g for g in re.findall(r"\d+", codigo) if len(g) >= 3]
+        if len(solo_cifras) in (3, 4):
+            codigo = solo_cifras
+        elif grupos:
+            codigo = grupos[-1][-4:]
     if not codigo.isdigit():
         return None, [f"DOT ilegible: {codigo!r}"]
     if len(codigo) == 3:

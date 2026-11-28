@@ -164,7 +164,13 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            resultado = _como(ResultadoN2, analizar_n2(str(ruta)))
+            lectura = analizar_n2(str(ruta))
+            # La lectura de N2 se revalida con el parser de N1: DOT como texto, carga doble,
+            # una sola confianza... Si no está, se intenta tal cual.
+            combinar = _funcion("corregir", "combinar_n2_n1")
+            if combinar is not None and isinstance(lectura, dict):
+                lectura = combinar(lectura, f"flanco_{pos}")
+            resultado = _como(ResultadoN2, lectura)
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN2(id=f"flanco_{pos}", errores=[f"N2 falló: {type(e).__name__}: {e}"])
@@ -257,8 +263,11 @@ def _antiguedad_desde_dot(dot: str) -> Optional[int]:
 def _medida_de(n2: Optional[ResultadoN2]) -> Optional[str]:
     if n2 is None or n2.ancho_mm is None:
         return None
+    carga = n2.indice_carga or ""
+    if carga and n2.indice_carga_2:
+        carga = f"{carga}/{n2.indice_carga_2}"
     return f"{n2.ancho_mm}/{n2.perfil_pct or '?'} {n2.construccion or ''}{n2.llanta_pulgadas or '?'} " \
-           f"{n2.indice_carga or ''}{n2.codigo_velocidad or ''}".strip()
+           f"{carga}{n2.codigo_velocidad or ''}".strip()
 
 
 def _neumaticos_para_informe(insp: Inspeccion) -> list[NeumaticoInforme]:

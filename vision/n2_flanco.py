@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import time
 from datetime import date
@@ -175,8 +176,21 @@ def _recortes_dot(img, bbox, margen=0.4, ancho_min=1600):
     return [rec, cv2.rotate(rec, cv2.ROTATE_180)]
 
 
+def _limpiar_dot(codigo):
+    """Deja solo la fecha: "34 23" -> "3423", "DOT 4B2X 3423" -> "3423", "3423)" -> "3423"."""
+    if codigo is None:
+        return None
+    texto = str(codigo)
+    solo_cifras = re.sub(r"\D", "", texto)
+    if len(solo_cifras) in (3, 4):
+        return solo_cifras
+    grupos = [g for g in re.findall(r"\d+", texto) if len(g) >= 3]
+    return grupos[-1][-4:] if grupos else texto.strip()
+
+
 def _parsear_dot(codigo, hoy=None):
     hoy = hoy or date.today()
+    codigo = _limpiar_dot(codigo)
     if not codigo or not codigo.isdigit() or len(codigo) not in (3, 4):
         return None, "dot ilegible"
     if len(codigo) == 3:
