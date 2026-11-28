@@ -1,0 +1,6 @@
+google-genai
+opencv-python
+pillow
+pillow-heif
+python-dotenv
+pydantic

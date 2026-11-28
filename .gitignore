@@ -1,10 +1,5 @@
-# datos de Rodi: no subir a GitHub
-/data/
 
 __pycache__/
-*.pyc
-.venv/
-.env
 .DS_Store
 
 # salidas del N5
@@ -15,3 +10,10 @@ eval/fichas/
 
 # subidas y fichas de la app (datos de clientes)
 datos_app/
+.env
+.venv/
+*.pyc
+/data/
+# datos de Rodi: no subir a GitHub
+data/
+debug/
