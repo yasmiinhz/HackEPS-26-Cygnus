@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 DIAMETRO_MM = 23.25
+DIAMETROS_MM = {"1eur": 23.25, "50cent": 24.25}
 
 
 def _textura(h, w, base, rng, amp=10.0):
@@ -39,6 +40,7 @@ def generar(
     sombra: float = 0.25,
     sin_moneda: bool = False,
     semilla: int = 0,
+    moneda: str = "1eur",
 ) -> np.ndarray:
     """Imagen BGR con una moneda por profundidad, repartidas de izquierda a derecha."""
     rng = np.random.default_rng(semilla)
@@ -55,12 +57,14 @@ def generar(
         cy = alto * 0.45
         r = radio_px
         ry = r * aplastado
-        d = ry * (1 - prof / (DIAMETRO_MM / 2))  # distancia (perpendicular) línea - centro
+        diam = DIAMETROS_MM[moneda]
+        d = ry * (1 - prof / (diam / 2))  # distancia (perpendicular) línea - centro
         if not sin_moneda:
             # moneda: anillo dorado + centro plateado, con relieve y degradado de luz
             dist = np.sqrt(((xx - cx) / r) ** 2 + ((yy - cy) / ry) ** 2)
             disco = dist <= 1.0
-            centro = dist <= 16.25 / 23.25
+            # 1 €: centro plateado; 50 céntimos: toda dorada (oro nórdico)
+            centro = (dist <= 16.25 / 23.25) if moneda == "1eur" else np.zeros_like(disco)
             luz = 1.0 - 0.25 * ((yy - (cy - ry)) / (2 * ry))
             relieve = 1 - 0.12 * (rng.random((alto, ancho)) < 0.01)
             relieve = cv2.GaussianBlur(relieve.astype(np.float32), (0, 0), 1.5)

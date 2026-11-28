@@ -49,7 +49,7 @@ def _comprobar_contrato(r: dict) -> None:
     assert r["minima_mm"] is None or isinstance(r["minima_mm"], float)
     assert r["estado"] in (None, "ilegal", "cambiar", "planificar", "correcto")
     assert r["confianza"] in ("alta", "media", "baja")
-    assert r["metodo"] in ("moneda_1eur", "borde_dorado", "luz_rasante")
+    assert r["metodo"] in ("moneda_1eur", "moneda_50cent", "borde_dorado", "luz_rasante")
     assert isinstance(r["errores"], list) and all(isinstance(e, str) for e in r["errores"])
     json.dumps(r)  # serializable
     ResultadoN3.model_validate(r)  # respeta core/schemas.py
@@ -108,6 +108,30 @@ def test_dos_fotos_interior_y_exterior(tmp_path):
     assert r["profundidad_mm"]["interior"] == pytest.approx(4.0, abs=0.3)
     assert r["profundidad_mm"]["exterior"] == pytest.approx(6.0, abs=0.3)
     assert r["confianza"] in ("media", "baja")
+
+
+@pytest.mark.parametrize("prof", [2.0, 5.0, 8.0])
+def test_moneda_50_centimos(tmp_path, prof):
+    foto = _foto(tmp_path, f"m50_{prof}", profundidades=(prof,), moneda="50cent", semilla=5)
+    r = analizar_n3([foto], zonas=["centro"], moneda="50cent")
+    _comprobar_contrato(r)
+    assert r["metodo"] == "moneda_50cent"
+    assert r["profundidad_mm"]["centro"] == pytest.approx(prof, abs=0.3)
+
+
+def test_moneda_equivocada_da_otra_medida(tmp_path):
+    """Con 50 céntimos medidos como 1 € la profundidad sale ~4 % menor: hay que indicar la moneda."""
+    foto = _foto(tmp_path, "m50", profundidades=(8.0,), moneda="50cent", semilla=5)
+    bien = analizar_n3([foto], zonas=["centro"], moneda="50cent")["profundidad_mm"]["centro"]
+    mal = analizar_n3([foto], zonas=["centro"])["profundidad_mm"]["centro"]
+    assert mal == pytest.approx(bien * 23.25 / 24.25, abs=0.15)
+
+
+def test_moneda_no_admitida():
+    r = analizar_n3(["x.jpg"], moneda="2eur")
+    _comprobar_contrato(r)
+    assert r["profundidad_mm"] == {"interior": None, "centro": None, "exterior": None}
+    assert "Moneda no admitida" in r["errores"][0]
 
 
 def test_determinista(tmp_path):

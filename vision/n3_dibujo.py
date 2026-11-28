@@ -43,8 +43,15 @@ from core.schemas import Profundidades, ResultadoN3  # noqa: E402
 # Constantes (umbrales PROVISIONALES: recalibrar con fotos reales, ver eval/n3.py)
 # ---------------------------------------------------------------------------
 
-DIAMETRO_MONEDA_MM = 23.25
-METODO = "moneda_1eur"
+# Monedas admitidas: diámetro (mm), valor de "metodo" y nombre para los mensajes.
+# El cálculo solo usa el diámetro: profundidad = (D/2) * (1 - d/R).
+MONEDAS = {
+    "1eur": {"diametro_mm": 23.25, "metodo": "moneda_1eur", "nombre": "1 €"},
+    "50cent": {"diametro_mm": 24.25, "metodo": "moneda_50cent", "nombre": "50 céntimos"},
+}
+MONEDA_POR_DEFECTO = "1eur"
+DIAMETRO_MONEDA_MM = MONEDAS[MONEDA_POR_DEFECTO]["diametro_mm"]
+METODO = MONEDAS[MONEDA_POR_DEFECTO]["metodo"]
 ZONAS = ("interior", "centro", "exterior")
 
 LADO_TRABAJO_PX = 1600          # la foto se reduce a este lado mayor antes de medir
@@ -438,9 +445,9 @@ def _detectar_monedas(gris_u8, gris_f, rng):
 # ---------------------------------------------------------------------------
 
 
-def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str) -> Medida:
+def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DIAMETRO_MONEDA_MM) -> Medida:
     med = Medida(x=m.cx, moneda=m)
-    px_mm = m.r / (DIAMETRO_MONEDA_MM / 2)
+    px_mm = m.r / (diametro_mm / 2)
     h, w = gris_f.shape
 
     if m.r < MIN_RADIO_MONEDA_PX:
@@ -522,7 +529,7 @@ def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str) -> Medida:
     # Profundidad = (D/2) * (1 - d/R) en la dirección normal a la línea
     def _prof(elipse):
         (qx, qy), _, _ = elipse
-        return (DIAMETRO_MONEDA_MM / 2) * (1 - (c - (nx * qx + ny * qy)) / _radio_en_direccion(elipse, nx, ny))
+        return (diametro_mm / 2) * (1 - (c - (nx * qx + ny * qy)) / _radio_en_direccion(elipse, nx, ny))
 
     prof = _prof(m.elipse)
     if m.elipse_alternativa is not None:
@@ -589,10 +596,12 @@ def _cargar(ruta) -> Optional[np.ndarray]:
     return img
 
 
-def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1) -> tuple[list[Medida], Optional[str]]:
+def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
+               moneda: str = MONEDA_POR_DEFECTO) -> tuple[list[Medida], Optional[str]]:
     """Mide todas las monedas de una foto. Devuelve (medidas ordenadas de izq. a dcha., error_global).
 
     Cada Medida puede traer su propio ``error`` (moneda vista pero no medible)."""
+    datos_moneda = MONEDAS[moneda]
     img = _cargar(ruta)
     if img is None:
         return [], (f"{etiqueta}: no se puede abrir el archivo ({Path(str(ruta)).name}). "
@@ -620,7 +629,7 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1) -> tuple[list
             return [], (f"{etiqueta}: la foto está borrosa y no se encuentra la moneda. Repítela con el "
                         "móvil quieto y enfocando la moneda.")
         return [], (f"{etiqueta}: no se detecta la moneda. Repite la foto de frente, con la moneda de "
-                    "1 € de canto en la ranura y con buena luz.")
+                    f"{datos_moneda['nombre']} de canto en la ranura y con buena luz.")
     if ambigua or len(monedas) > max_monedas:
         if max_monedas == 1:
             return [], (f"{etiqueta}: se ven varias monedas o formas redondas y no se sabe cuál medir. "
@@ -631,7 +640,7 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1) -> tuple[list
     medidas = []
     for m in sorted(monedas, key=lambda m: m.cx):
         try:
-            medidas.append(_medir_moneda(gris_f, m, rng, etiqueta))
+            medidas.append(_medir_moneda(gris_f, m, rng, etiqueta, datos_moneda["diametro_mm"]))
         except _ErrorFoto as e:
             medidas.append(Medida(error=str(e), x=m.cx, moneda=m, confianza="baja"))
     return medidas, None
@@ -659,6 +668,7 @@ def analizar_n3(
     rutas_img: Union[Sequence[Union[str, Path]], str, Path],
     id_elemento: Optional[str] = None,
     zonas: Optional[Sequence[str]] = None,
+    moneda: str = MONEDA_POR_DEFECTO,
 ) -> dict:
     """Profundidad del dibujo en interior / centro / exterior a partir de 1-3 fotos.
 
@@ -669,20 +679,29 @@ def analizar_n3(
       monedas no se sabe qué zona falta: error.
     - ``zonas`` indica la zona de cada foto (o de cada moneda, de izquierda a
       derecha, si hay una sola foto), p. ej. ``zonas=["exterior"]``.
+    - ``moneda``: "1eur" (23,25 mm, por defecto) o "50cent" (24,25 mm). Todas las
+      fotos de una llamada deben usar la misma moneda.
     - ``id_elemento``: id del resultado (p. ej. "neum_DI"); por defecto, el nombre
       de la primera foto sin extensión.
 
     Nunca lanza excepciones: siempre devuelve un dict con el contrato ResultadoN3.
     """
     id_txt = "neum" if id_elemento is None else str(id_elemento)
+    clave_moneda = str(moneda).strip().lower()
+    metodo = MONEDAS.get(clave_moneda, MONEDAS[MONEDA_POR_DEFECTO])["metodo"]
+    if clave_moneda not in MONEDAS:
+        return ResultadoN3(
+            id=id_txt, confianza="baja", metodo=metodo,
+            errores=[f"Moneda no admitida: {moneda!r}. Usa una de: {', '.join(MONEDAS)}."],
+        ).model_dump(mode="json")
     try:
         rutas = _normalizar_rutas(rutas_img)
         if id_elemento is None and rutas:
             id_txt = Path(str(rutas[0])).stem
-        return _analizar(rutas, id_txt, zonas)
+        return _analizar(rutas, id_txt, zonas, clave_moneda)
     except Exception as e:  # red de seguridad: nunca romper el script de corrección
         return ResultadoN3(
-            id=id_txt, confianza="baja", metodo=METODO,
+            id=id_txt, confianza="baja", metodo=metodo,
             errores=[f"Error interno al medir el dibujo ({type(e).__name__}). Repite las fotos; "
                      "si vuelve a pasar, mide con el profundímetro."],
         ).model_dump(mode="json")
@@ -704,8 +723,9 @@ def _asignar_una_foto(n_monedas: int, zonas_usuario, errores: list) -> list:
     return []
 
 
-def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
+def _analizar(rutas: list, id_elemento: str, zonas_usuario, moneda: str = MONEDA_POR_DEFECTO) -> dict:
     errores: list[str] = []
+    nombre_moneda = MONEDAS[moneda]["nombre"]
     por_zona: dict[str, Medida] = {}
 
     if zonas_usuario is not None:
@@ -716,7 +736,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
             zonas_usuario = None
 
     if not rutas:
-        errores.append("No se ha recibido ninguna foto del dibujo. Haz de 1 a 3 fotos con la moneda de 1 €.")
+        errores.append(f"No se ha recibido ninguna foto del dibujo. Haz de 1 a 3 fotos con la moneda de {nombre_moneda}.")
     elif len(rutas) > 3:
         errores.append(f"Se han recibido {len(rutas)} fotos; solo se usan las 3 primeras "
                        "(interior, centro, exterior).")
@@ -724,7 +744,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
 
     asign: list[str] = []
     if len(rutas) == 1:
-        medidas, err = medir_foto(rutas[0], "Foto 1", max_monedas=MAX_MONEDAS_POR_FOTO)
+        medidas, err = medir_foto(rutas[0], "Foto 1", max_monedas=MAX_MONEDAS_POR_FOTO, moneda=moneda)
         if err:
             errores.append(err)
         else:
@@ -743,7 +763,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
                                "se usa el orden estándar.")
             asign = list(_ZONAS_POR_N_FOTOS[len(rutas)])
         for i, (ruta, z) in enumerate(zip(rutas, asign), start=1):
-            medidas, err = medir_foto(ruta, f"Foto {i} ({z})", max_monedas=1)
+            medidas, err = medir_foto(ruta, f"Foto {i} ({z})", max_monedas=1, moneda=moneda)
             if err:
                 errores.append(err)
             else:
@@ -779,7 +799,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
         id=id_elemento,
         profundidad_mm=Profundidades(**profundidad),
         confianza=confianza,
-        metodo=METODO,
+        metodo=MONEDAS[moneda]["metodo"],
         errores=errores,
     ).model_dump(mode="json")
 
@@ -789,7 +809,8 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def dibujar_depuracion(ruta, salida, max_monedas: int = MAX_MONEDAS_POR_FOTO) -> None:
+def dibujar_depuracion(ruta, salida, max_monedas: int = MAX_MONEDAS_POR_FOTO,
+                       moneda: str = MONEDA_POR_DEFECTO) -> None:
     """Guarda la foto con la moneda, la línea de la goma y la medida dibujadas."""
     img = _cargar(ruta)
     if img is None:
@@ -797,7 +818,7 @@ def dibujar_depuracion(ruta, salida, max_monedas: int = MAX_MONEDAS_POR_FOTO) ->
     h, w = img.shape[:2]
     esc = min(1.0, LADO_TRABAJO_PX / max(h, w))
     img = cv2.resize(img, (int(round(w * esc)), int(round(h * esc)))) if esc < 1 else img
-    medidas, err = medir_foto(ruta, "Foto", max_monedas=max_monedas)
+    medidas, err = medir_foto(ruta, "Foto", max_monedas=max_monedas, moneda=moneda)
     for med in medidas:
         m = med.moneda
         cv2.ellipse(img, m.elipse, (0, 255, 0), 2)
@@ -817,18 +838,21 @@ def dibujar_depuracion(ruta, salida, max_monedas: int = MAX_MONEDAS_POR_FOTO) ->
 def main(argv=None) -> int:
     import argparse
 
-    p = argparse.ArgumentParser(description="N3: profundidad del dibujo con una moneda de 1 €.")
+    p = argparse.ArgumentParser(description="N3: profundidad del dibujo con una moneda (1 € o 50 céntimos).")
     p.add_argument("fotos", nargs="+", help="1 a 3 fotos (interior, centro, exterior)")
     p.add_argument("--id", default=None, help="id del elemento, p. ej. neum_DI")
     p.add_argument("--zonas", default=None, help="zonas separadas por comas, p. ej. interior,exterior")
     p.add_argument("--depurar", default=None, help="carpeta donde guardar las fotos anotadas")
+    p.add_argument("--moneda", default=MONEDA_POR_DEFECTO, choices=sorted(MONEDAS),
+                   help="moneda usada como galga (por defecto 1eur)")
     a = p.parse_args(argv)
     zonas = a.zonas.split(",") if a.zonas else None
-    print(json.dumps(analizar_n3(a.fotos, id_elemento=a.id, zonas=zonas), ensure_ascii=False, indent=2))
+    res = analizar_n3(a.fotos, id_elemento=a.id, zonas=zonas, moneda=a.moneda)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
     if a.depurar:
         Path(a.depurar).mkdir(parents=True, exist_ok=True)
         for f in a.fotos:
-            dibujar_depuracion(f, Path(a.depurar) / (Path(f).stem + "_n3.jpg"))
+            dibujar_depuracion(f, Path(a.depurar) / (Path(f).stem + "_n3.jpg"), moneda=a.moneda)
     return 0
 
 

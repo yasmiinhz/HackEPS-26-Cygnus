@@ -42,12 +42,12 @@ def leer_gt(ruta: Path) -> "OrderedDict[str, dict[str, float]]":
     return fotos
 
 
-def medir(gt, carpeta: Path, sin_calibrar: bool):
+def medir(gt, carpeta: Path, sin_calibrar: bool, moneda: str = "1eur"):
     n3_dibujo._SIN_CALIBRAR = sin_calibrar
     filas = []  # (foto, zona, real, medida | None, confianza, errores)
     for foto, zonas in gt.items():
         zonas_arg = list(zonas) if len(zonas) == 1 else None
-        r = n3_dibujo.analizar_n3([carpeta / foto], id_elemento=Path(foto).stem, zonas=zonas_arg)
+        r = n3_dibujo.analizar_n3([carpeta / foto], id_elemento=Path(foto).stem, zonas=zonas_arg, moneda=moneda)
         for z, real in zonas.items():
             filas.append((foto, z, real, r["profundidad_mm"][z], r["confianza"], r["errores"]))
     n3_dibujo._SIN_CALIBRAR = False
@@ -139,6 +139,7 @@ def main(argv=None) -> int:
     p.add_argument("--gt", type=Path, default=RAIZ / "eval" / "n3_gt.csv")
     p.add_argument("--fotos", type=Path, default=RAIZ / "data" / "n3")
     p.add_argument("--calibrar", action="store_true")
+    p.add_argument("--moneda", default="1eur", choices=sorted(n3_dibujo.MONEDAS))
     a = p.parse_args(argv)
     gt = leer_gt(a.gt)
     if not gt:
@@ -147,7 +148,7 @@ def main(argv=None) -> int:
     sintetico = any(f.startswith("SINTETICA") for f in gt)
     if sintetico:
         print("AVISO: conjunto SINTÉTICO. Sirve para probar el pipeline, NO para medir ni calibrar.")
-    brutas = medir(gt, a.fotos, sin_calibrar=True)
+    brutas = medir(gt, a.fotos, sin_calibrar=True, moneda=a.moneda)
     imprimir(brutas, "Sin calibración (bruto)")
     if a.calibrar:
         if sintetico:
@@ -156,7 +157,7 @@ def main(argv=None) -> int:
             calibrar(brutas, origen=str(a.gt.relative_to(RAIZ) if a.gt.is_relative_to(RAIZ) else a.gt))
     cal = n3_dibujo._leer_calibracion()
     if cal != (1.0, 0.0):
-        imprimir(medir(gt, a.fotos, sin_calibrar=False), f"Con calibración (a={cal[0]:.3f}, b={cal[1]:+.3f})")
+        imprimir(medir(gt, a.fotos, sin_calibrar=False, moneda=a.moneda), f"Con calibración (a={cal[0]:.3f}, b={cal[1]:+.3f})")
     return 0
 
 
