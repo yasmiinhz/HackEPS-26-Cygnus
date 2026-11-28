@@ -1,0 +1,7 @@
+{
+  "pendiente": 1.0,
+  "desplazamiento_mm": 0.0,
+  "modelo": "identidad",
+  "origen": "sin calibrar: todavía no hay fotos reales con profundímetro",
+  "nota": "profundidad_corregida = pendiente * profundidad_bruta + desplazamiento_mm (eval/n3.py --calibrar)"
+}

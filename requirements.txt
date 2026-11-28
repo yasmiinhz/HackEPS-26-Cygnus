@@ -22,6 +22,9 @@ python-dotenv           # leer GEMINI_API_KEY desde .env
 python-multipart        # subida de fotos y vídeos
 uvicorn[standard]
 
+# Tests
+pytest
+
 # Informes (N4, N5)
 jinja2
 playwright              # HTML -> PDF. Tras instalar: playwright install chromium
