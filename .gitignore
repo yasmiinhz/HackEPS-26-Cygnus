@@ -1,2 +1,8 @@
-./pdf
-/videos-360
+# datos de Rodi: no subir a GitHub
+/data/
+
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
