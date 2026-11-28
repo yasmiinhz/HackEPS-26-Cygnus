@@ -1,4 +1,4 @@
-"""Tests del N1. Ejecutar desde la raíz:  python -m unittest core.test_n1_parser -v"""
+"""Tests del N1. Ejecutar desde la raíz:  python -m unittest core.test.test_n1_parser -v"""
 
 import unittest
 from datetime import date
