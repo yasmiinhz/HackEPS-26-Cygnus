@@ -234,15 +234,21 @@ def _candidatos(gris_u8):
     rmax = int(lado * MAX_RADIO_MONEDA_FRAC)
     cands = []
     suave = cv2.medianBlur(gris_u8, 5)
-    for p2 in (60, 40, 28):
-        circ = cv2.HoughCircles(
-            suave, cv2.HOUGH_GRADIENT, dp=1.5, minDist=MIN_RADIO_MONEDA_PX,
-            param1=120, param2=p2, minRadius=MIN_RADIO_MONEDA_PX // 2, maxRadius=rmax,
-        )
-        if circ is not None:
-            cands += [tuple(map(float, c)) for c in circ[0][:12]]
-        if len(cands) >= 6:
+    # Por franjas de radio: si no, los arcos grandes (el perfil del neumático) se
+    # llevan todos los votos y la moneda no sale entre los primeros candidatos.
+    r_lo = MIN_RADIO_MONEDA_PX // 2
+    while r_lo < rmax:
+        r_hi = min(rmax, int(r_lo * 2.2))
+        for p1 in (120, 60):
+            circ = cv2.HoughCircles(
+                suave, cv2.HOUGH_GRADIENT, dp=1.5, minDist=max(r_lo, 10),
+                param1=p1, param2=max(20, int(r_lo * 0.5)), minRadius=r_lo, maxRadius=r_hi,
+            )
+            if circ is not None:
+                cands += [tuple(map(float, c)) for c in circ[0][:5]]
+        if r_hi >= rmax:
             break
+        r_lo = int(r_hi * 0.9)
     # Manchas claras (la moneda es metal claro sobre goma oscura)
     _, masc = cv2.threshold(suave, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     masc = cv2.morphologyEx(masc, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
@@ -382,14 +388,19 @@ def _refinar(gris_f, cand, rng):
     arco = len(np.unique((ang // 2).astype(int))) * 2.0
     # contraste: mitad superior de la moneda frente a la goma de alrededor
     h, w = gris_f.shape
-    yy, xx = np.ogrid[:h, :w]
+    x0, x1 = max(0, int(cx - 1.45 * r)), min(w, int(cx + 1.45 * r) + 1)
+    y0, y1 = max(0, int(cy - 1.45 * r)), min(h, int(cy) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    roi = gris_f[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1]
     dist = np.hypot(xx - cx, yy - cy)
     arriba = yy < cy
     m_in = (dist < 0.85 * r) & (dist > 0.2 * r) & arriba
     m_out = (dist > 1.12 * r) & (dist < 1.4 * r) & arriba
     if m_in.sum() < 20 or m_out.sum() < 20:
         return None
-    g_in, g_out = float(np.median(gris_f[m_in])), float(np.median(gris_f[m_out]))
+    g_in, g_out = float(np.median(roi[m_in])), float(np.median(roi[m_out]))
     contraste = g_in - g_out
     # escalón suavizado con gaussiana: pendiente máx = contraste / (sigma * sqrt(2*pi))
     p_med = float(np.median(pend[inl])) if inl.sum() else 0.0
@@ -409,6 +420,9 @@ def _detectar_monedas(gris_u8, gris_f, rng):
         if m is not None and m.contraste >= MIN_CONTRASTE_MONEDA:
             refinadas.append(m)
     refinadas.sort(key=lambda m: -m.puntuacion)
+    if refinadas:  # las formas flojas no cuentan ni para la ambigüedad
+        corte = max(MIN_PUNTUACION_MONEDA * 0.5, 0.5 * refinadas[0].puntuacion)
+        refinadas = [m for m in refinadas if m.puntuacion >= corte]
     unicas: list[Moneda] = []
     ambigua = False
     for m in refinadas:
@@ -445,7 +459,36 @@ def _detectar_monedas(gris_u8, gris_f, rng):
 # ---------------------------------------------------------------------------
 
 
-def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DIAMETRO_MONEDA_MM) -> Medida:
+def _mapa_moneda_goma(lab_f, m: Moneda):
+    """Mapa 0-255 (moneda ~200, goma ~0) aprendido en esta foto con un discriminante de Fisher.
+
+    Muestras de moneda: mitad superior de la moneda (siempre visible). Muestras de goma:
+    justo debajo de la moneda (la parte hundida está detrás del taco). Así da igual si
+    la goma es más clara u oscura que la moneda, o de qué color es la moneda.
+    Devuelve (mapa_float32, valor_moneda, valor_goma) o None si no se puede separar."""
+    h, w = lab_f.shape[:2]
+    (ecx, ecy), (ew, eh), _ = m.elipse
+    rx, ry = ew / 2, eh / 2
+    x0, x1 = max(0, int(ecx - 0.6 * rx)), min(w, int(ecx + 0.6 * rx) + 1)
+    sup = lab_f[max(0, int(ecy - 0.8 * ry)):max(1, int(ecy - 0.2 * ry)), x0:x1].reshape(-1, 3)
+    inf = lab_f[min(h - 1, int(ecy + 1.08 * ry)):min(h, int(ecy + 1.4 * ry)), x0:x1].reshape(-1, 3)
+    if len(sup) < 50 or len(inf) < 50:
+        return None
+    mu_c, mu_g = sup.mean(0), inf.mean(0)
+    cov = np.cov(sup.T) + np.cov(inf.T) + np.eye(3)
+    wv = np.linalg.solve(cov, mu_c - mu_g)
+    escala = float((mu_c - mu_g) @ wv)
+    if escala <= 1e-6:
+        return None
+    sep = escala / math.sqrt(float(wv @ (np.cov(sup.T) + np.cov(inf.T)) @ wv) + 1e-9)
+    if sep < 1.0:  # moneda y goma no se distinguen
+        return None
+    mapa = ((lab_f - mu_g) @ wv / escala * 200.0).astype(np.float32)
+    return np.clip(mapa, -60, 260), 200.0, 0.0
+
+
+def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DIAMETRO_MONEDA_MM,
+                  lab_f=None, gris_real=None) -> Medida:
     med = Medida(x=m.cx, moneda=m)
     px_mm = m.r / (diametro_mm / 2)
     h, w = gris_f.shape
@@ -476,6 +519,11 @@ def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DI
     rh = _radio_en_direccion(m.elipse, 1.0, 0.0)
     (ecx, ecy), _, _ = m.elipse
     umbral = (m.gris_moneda + m.gris_goma) / 2
+    if lab_f is not None:
+        aprendido = _mapa_moneda_goma(lab_f, m)
+        if aprendido is not None:
+            gris_f, v_moneda, v_goma = aprendido
+            umbral = (v_moneda + v_goma) / 2
     persist = max(3, int(round(0.08 * rv)))
     y0 = int(max(0, ecy - 0.3 * rv))
     y1 = int(min(h - 1, ecy + 1.15 * rv + persist))
@@ -549,7 +597,7 @@ def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DI
     # reflejos sobre la moneda
     yy, xx = np.ogrid[:h, :w]
     dentro = (np.hypot(xx - m.cx, yy - m.cy) < 0.9 * m.r) & ((xx * nx + yy * ny) < c)
-    if dentro.sum() and (gris_f[dentro] >= 250).mean() > UMBRAL_REFLEJO_MONEDA_FRAC:
+    if dentro.sum() and gris_real is not None and (gris_real[dentro] >= 250).mean() > UMBRAL_REFLEJO_MONEDA_FRAC:
         med.bajar("media", f"{etiqueta}: hay reflejos fuertes sobre la moneda.")
     return med
 
@@ -596,6 +644,19 @@ def _cargar(ruta) -> Optional[np.ndarray]:
     return img
 
 
+def _canales(img_bgr, gris):
+    """Canales donde buscar la moneda: lista de (uint8 para Hough, float sin recortar).
+
+    El float sin recortar se usa para refinar el borde y estimar el desenfoque (si se
+    recortara a 0-255, el borde parecería más nítido de lo que es)."""
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    amarillo = lab[..., 2] - lab[..., 1]  # b - a: alto en el dorado, bajo en goma, piel, uñas y pared
+    # escala fija: el dorado queda ~10-15 unidades por encima de la mediana de la foto
+    amarillo = (amarillo - np.median(amarillo)) * 15.0
+    return [(gris, gris.astype(np.float32)),
+            (np.clip(amarillo, 0, 255).astype(np.uint8), amarillo)]
+
+
 def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
                moneda: str = MONEDA_POR_DEFECTO) -> tuple[list[Medida], Optional[str]]:
     """Mide todas las monedas de una foto. Devuelve (medidas ordenadas de izq. a dcha., error_global).
@@ -619,9 +680,21 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
         return [], (f"{etiqueta}: la foto tiene demasiada luz o reflejos. Repítela evitando "
                     "el sol directo y el flash sobre la moneda.")
 
-    gris_f = cv2.GaussianBlur(gris.astype(np.float32), (0, 0), SIGMA_SUAVIZADO_PX)
-    rng = np.random.default_rng(0)  # determinista: mismas fotos -> mismo resultado
-    monedas, ambigua = _detectar_monedas(gris, gris_f, rng)
+    # Se busca la moneda en dos canales y se queda el que la separa mejor:
+    # - gris: moneda clara sobre goma oscura (y el centro plateado de la de 1 €);
+    # - amarillo: moneda dorada frente a goma gris clara, piel, uñas o pared.
+    # Gana el canal con la moneda mejor puntuada; el número de monedas y la ambigüedad
+    # se juzgan en ese canal (no se elige un canal por "ver menos monedas").
+    mejor = None  # (puntuación, monedas, ambigua, canal_f)
+    for canal_u8, canal in _canales(img, gris):
+        canal_f = cv2.GaussianBlur(canal, (0, 0), SIGMA_SUAVIZADO_PX)
+        rng = np.random.default_rng(0)  # determinista: mismas fotos -> mismo resultado
+        mon, amb = _detectar_monedas(canal_u8, canal_f, rng)
+        if mon and (mejor is None or max(m.puntuacion for m in mon) > mejor[0]):
+            mejor = (max(m.puntuacion for m in mon), mon, amb, canal_f)
+    monedas, ambigua, gris_f = (mejor[1], mejor[2], mejor[3]) if mejor else ([], False, None)
+    lab_f = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), SIGMA_SUAVIZADO_PX)
+    rng = np.random.default_rng(0)
 
     if not monedas:
         nitidez = float(cv2.Laplacian(gris, cv2.CV_64F).var())
@@ -640,7 +713,8 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
     medidas = []
     for m in sorted(monedas, key=lambda m: m.cx):
         try:
-            medidas.append(_medir_moneda(gris_f, m, rng, etiqueta, datos_moneda["diametro_mm"]))
+            medidas.append(_medir_moneda(gris_f, m, rng, etiqueta, datos_moneda["diametro_mm"],
+                                         lab_f=lab_f, gris_real=gris))
         except _ErrorFoto as e:
             medidas.append(Medida(error=str(e), x=m.cx, moneda=m, confianza="baja"))
     return medidas, None
