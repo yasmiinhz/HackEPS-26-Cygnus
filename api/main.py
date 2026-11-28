@@ -1,5 +1,305 @@
-"""Endpoints de la app."""
+"""Backend de Rodi Vision (FastAPI).
 
-from fastapi import FastAPI
+Arrancar (desde la raíz del repo, con el .venv activado):
+    uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+y abrir http://localhost:8000  (la app web se sirve desde aquí mismo).
+
+Cada endpoint llama a la función de su nivel. Si esa función todavía no existe o falla,
+devuelve el resultado vacío con el motivo en `errores`: la app sigue funcionando y el
+recepcionista puede corregir a mano. En cuanto alguien sube su nivel, se activa solo.
+
+Funciones que busca:
+    vision.n2_flanco.analizar_n2(ruta_img) -> ResultadoN2
+    vision.n3_dibujo.analizar_n3(rutas_img) -> ResultadoN3
+    core.n4_informe.generar_n4(neumaticos: list[NeumaticoInforme], matricula: str | None) -> InformeN4
+    vision.n5_360.analizar_n5(ruta_video, tramos) -> FichaN5      (+ vision.n5_ficha.generar_ficha)
+
+Las inspecciones se guardan en memoria (se pierden al reiniciar el servidor) y los archivos
+subidos en datos_app/ (en .gitignore: son datos de Rodi y de clientes).
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import re
+import shutil
+import time
+import traceback
+import uuid
+from datetime import date
+from pathlib import Path
+from typing import Callable, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from core.schemas import (
+    FichaN5,
+    InformeN4,
+    NeumaticoInforme,
+    Profundidades,
+    ResultadoN2,
+    ResultadoN3,
+)
+
+RAIZ = Path(__file__).resolve().parent.parent
+DATOS = RAIZ / "datos_app"
+SUBIDAS = DATOS / "subidas"
+FICHAS = DATOS / "fichas"
+for carpeta in (SUBIDAS, FICHAS):
+    carpeta.mkdir(parents=True, exist_ok=True)
+
+POSICIONES_VALIDAS = ("DI", "DD", "TI", "TD")
 
 app = FastAPI(title="Rodi Vision")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+# ---------------------------------------------------------------------------
+# Estado en memoria
+# ---------------------------------------------------------------------------
+
+
+class Neumatico(BaseModel):
+    n2: Optional[ResultadoN2] = None
+    n3: Optional[ResultadoN3] = None
+    manual: dict = {}
+
+
+class Inspeccion(BaseModel):
+    id: str
+    matricula: str
+    neumaticos: dict[str, Neumatico]
+    ficha: Optional[FichaN5] = None
+
+
+INSPECCIONES: dict[str, Inspeccion] = {}
+
+
+def _inspeccion(id_inspeccion: str) -> Inspeccion:
+    insp = INSPECCIONES.get(id_inspeccion)
+    if insp is None:
+        raise HTTPException(404, f"Inspección {id_inspeccion} no encontrada (¿se reinició el servidor?)")
+    return insp
+
+
+def _posicion(pos: str) -> str:
+    pos = pos.upper()
+    if pos not in POSICIONES_VALIDAS:
+        raise HTTPException(422, f"Posición no válida: {pos}. Usa DI, DD, TI o TD.")
+    return pos
+
+
+# ---------------------------------------------------------------------------
+# Carga de las funciones de cada nivel (sin romper si aún no existen)
+# ---------------------------------------------------------------------------
+
+
+def _funcion(modulo: str, nombre: str) -> Optional[Callable]:
+    try:
+        return getattr(importlib.import_module(modulo), nombre, None)
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def _guardar(subida: UploadFile, carpeta: Path, nombre: str) -> Path:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    extension = Path(subida.filename or "").suffix.lower() or ".bin"
+    destino = carpeta / f"{nombre}{extension}"
+    with destino.open("wb") as f:
+        shutil.copyfileobj(subida.file, f)
+    return destino
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+
+class NuevaInspeccion(BaseModel):
+    matricula: str
+
+
+@app.get("/salud")
+def salud():
+    niveles = {
+        "N2": _funcion("vision.n2_flanco", "analizar_n2") is not None,
+        "N3": _funcion("vision.n3_dibujo", "analizar_n3") is not None,
+        "N4": _funcion("core.n4_informe", "generar_n4") is not None,
+        "N5": _funcion("vision.n5_360", "analizar_n5") is not None,
+    }
+    return {"ok": True, "niveles_disponibles": niveles, "inspecciones": len(INSPECCIONES)}
+
+
+@app.post("/inspeccion")
+def crear_inspeccion(datos: NuevaInspeccion):
+    id_inspeccion = uuid.uuid4().hex[:10]
+    INSPECCIONES[id_inspeccion] = Inspeccion(
+        id=id_inspeccion,
+        matricula=datos.matricula.strip().upper(),
+        neumaticos={p: Neumatico() for p in POSICIONES_VALIDAS},
+    )
+    return {"id_inspeccion": id_inspeccion}
+
+
+@app.post("/inspeccion/{id_inspeccion}/flanco/{pos}", response_model=ResultadoN2)
+def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    ruta = _guardar(foto, SUBIDAS / id_inspeccion, f"flanco_{pos}")
+    analizar_n2 = _funcion("vision.n2_flanco", "analizar_n2")
+    if analizar_n2 is None:
+        resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
+    else:
+        try:
+            resultado = analizar_n2(str(ruta))
+        except Exception as e:
+            traceback.print_exc()
+            resultado = ResultadoN2(id=f"flanco_{pos}", errores=[f"N2 falló: {type(e).__name__}: {e}"])
+    insp.neumaticos[pos].n2 = resultado
+    return resultado
+
+
+@app.post("/inspeccion/{id_inspeccion}/banda/{pos}", response_model=ResultadoN3)
+def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...)):
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    if not 1 <= len(fotos) <= 3:
+        raise HTTPException(422, "Hay que enviar de 1 a 3 fotos de la banda")
+    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{i + 1}")) for i, f in enumerate(fotos)]
+    analizar_n3 = _funcion("vision.n3_dibujo", "analizar_n3")
+    if analizar_n3 is None:
+        resultado = ResultadoN3(id=f"neum_{pos}", errores=["N3 aún no implementado: mide a mano con el profundímetro"])
+    else:
+        try:
+            resultado = analizar_n3(rutas)
+        except Exception as e:
+            traceback.print_exc()
+            resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
+    insp.neumaticos[pos].n3 = resultado
+    return resultado
+
+
+@app.put("/inspeccion/{id_inspeccion}/neumatico/{pos}")
+def corregir_neumatico(id_inspeccion: str, pos: str, correccion: dict):
+    """Corrección manual del recepcionista: {"medida", "dot"} y/o {"profundidad_mm": {...}}."""
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    permitidos = {k: v for k, v in correccion.items() if k in ("medida", "dot", "profundidad_mm")}
+    if "profundidad_mm" in permitidos:
+        permitidos["profundidad_mm"] = Profundidades(**(permitidos["profundidad_mm"] or {})).model_dump()
+    insp.neumaticos[pos].manual.update(permitidos)
+    return {"posicion": pos, "manual": insp.neumaticos[pos].manual}
+
+
+@app.post("/inspeccion/{id_inspeccion}/video360", response_model=FichaN5)
+def subir_video360(id_inspeccion: str, video: UploadFile = File(...), tramos: Optional[str] = Form(None)):
+    insp = _inspeccion(id_inspeccion)
+    t0 = time.time()
+    ruta = _guardar(video, SUBIDAS / id_inspeccion, "video360")
+    print(f"[N5] vídeo recibido: {ruta.stat().st_size / 1e6:.1f} MB", flush=True)
+    lista_tramos = None
+    if tramos:
+        try:
+            lista_tramos = json.loads(tramos)
+        except json.JSONDecodeError:
+            lista_tramos = None
+
+    analizar_n5 = _funcion("vision.n5_360", "analizar_n5")
+    if analizar_n5 is None:
+        insp.ficha = FichaN5(id=id_inspeccion, errores=["N5 no disponible"])
+        return insp.ficha
+
+    ficha = analizar_n5(ruta, lista_tramos)  # nunca lanza: si falla, devuelve la ficha con errores
+    ficha.id = id_inspeccion
+    if not ficha.vehiculo.matricula:
+        ficha.vehiculo.matricula = insp.matricula  # la matrícula que tecleó el recepcionista
+    generar_ficha = _funcion("vision.n5_ficha", "generar_ficha")
+    if generar_ficha is not None:
+        try:
+            generar_ficha(ruta, ficha, carpeta=FICHAS / id_inspeccion)
+            ficha.ficha_url = f"/fichas/{id_inspeccion}/ficha.html"
+        except Exception as e:
+            traceback.print_exc()
+            ficha.errores.append(f"No se pudo generar la ficha visual: {type(e).__name__}: {e}")
+    insp.ficha = ficha
+    print(f"[N5] total endpoint: {time.time() - t0:.0f} s", flush=True)
+    return ficha
+
+
+# ---------------------------------------------------------------------------
+# N4 · informe
+# ---------------------------------------------------------------------------
+
+
+def _antiguedad_desde_dot(dot: str) -> Optional[int]:
+    """'3423' -> años desde la semana 34 de 2023."""
+    m = re.search(r"(\d{2})(\d{2})\s*$", dot or "")
+    if not m:
+        return None
+    semana, anio = int(m.group(1)), 2000 + int(m.group(2))
+    if not 1 <= semana <= 53:
+        return None
+    hoy = date.today()
+    return max(0, hoy.year - anio - (1 if hoy.isocalendar()[1] < semana else 0))
+
+
+def _medida_de(n2: Optional[ResultadoN2]) -> Optional[str]:
+    if n2 is None or n2.ancho_mm is None:
+        return None
+    return f"{n2.ancho_mm}/{n2.perfil_pct or '?'} {n2.construccion or ''}{n2.llanta_pulgadas or '?'} " \
+           f"{n2.indice_carga or ''}{n2.codigo_velocidad or ''}".strip()
+
+
+def _neumaticos_para_informe(insp: Inspeccion) -> list[NeumaticoInforme]:
+    lista = []
+    for pos in POSICIONES_VALIDAS:
+        n = insp.neumaticos[pos]
+        prof = n.manual.get("profundidad_mm") or (n.n3.profundidad_mm.model_dump() if n.n3 else {})
+        medidas = [v for v in prof.values() if v is not None]
+        minima = min(medidas) if medidas else None
+        if "dot" in n.manual:
+            antiguedad = _antiguedad_desde_dot(n.manual["dot"])
+        else:
+            antiguedad = n.n2.dot.antiguedad_anios if n.n2 else None
+        lista.append(NeumaticoInforme(
+            posicion=pos,
+            medida=n.manual.get("medida") or _medida_de(n.n2),
+            antiguedad_anios=antiguedad,
+            minima_mm=minima,
+        ))
+    return lista
+
+
+def _informe_basico(neumaticos: list[NeumaticoInforme], matricula: str) -> InformeN4:
+    """Solo mientras core/n4_informe.generar_n4 no exista."""
+    malos = [n.posicion for n in neumaticos if n.estado in ("cambiar", "ilegal")]
+    ejes = [e for e, letra in (("delantero", "D"), ("trasero", "T")) if any(p.startswith(letra) for p in malos)]
+    recomendacion = f"Cambiar el eje {' y el '.join(ejes)}" if ejes else "Neumáticos en buen estado"
+    return InformeN4(matricula=matricula, neumaticos=neumaticos, recomendacion=recomendacion,
+                     errores=["Informe básico: N4 aún no implementado"])
+
+
+@app.get("/inspeccion/{id_inspeccion}/informe", response_model=InformeN4)
+def informe(id_inspeccion: str):
+    insp = _inspeccion(id_inspeccion)
+    neumaticos = _neumaticos_para_informe(insp)
+    generar_n4 = _funcion("core.n4_informe", "generar_n4")
+    if generar_n4 is None:
+        return _informe_basico(neumaticos, insp.matricula)
+    try:
+        return generar_n4(neumaticos, insp.matricula)
+    except Exception as e:
+        traceback.print_exc()
+        inf = _informe_basico(neumaticos, insp.matricula)
+        inf.errores = [f"N4 falló: {type(e).__name__}: {e}"]
+        return inf
+
+
+# ---------------------------------------------------------------------------
+# Archivos estáticos: fichas generadas y la app web (siempre al final)
+# ---------------------------------------------------------------------------
+
+app.mount("/fichas", StaticFiles(directory=FICHAS), name="fichas")
+app.mount("/", StaticFiles(directory=RAIZ / "web", html=True), name="web")

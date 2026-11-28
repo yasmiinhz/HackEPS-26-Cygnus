@@ -1,0 +1,308 @@
+{
+  "_nota": "Referencia sacada a mano de data/*.txt (fichas de ejemplo de Rodi). Cada daño acepta una o varias piezas de nuestro vocabulario. 'opcional': true = en el PDF se fusiona con otro daño, no penaliza si falta. t en segundos. CORRECCIÓN sergi: el TXT de Rodi tiene los lados invertidos. Comprobado en los fotogramas: 6-9 s se ve el volante (lateral izquierdo) y ~30 s la tapa de combustible del BMW (lateral derecho). Recorrido real: trasera > lateral izquierdo > frontal > lateral derecho.",
+  "angel": [
+    {
+      "piezas": [
+        "paragolpes_delantero"
+      ],
+      "t": [
+        10,
+        13
+      ],
+      "desc": "Rozaduras bajo el faro izquierdo"
+    },
+    {
+      "piezas": [
+        "porton",
+        "paragolpes_trasero",
+        "piloto_dcha"
+      ],
+      "t": [
+        25,
+        27
+      ],
+      "desc": "Puntos claros trasera derecha (baja)"
+    }
+  ],
+  "bea": [
+    {
+      "piezas": [
+        "puerta_delantera_dcha",
+        "aleta_delantera_dcha"
+      ],
+      "t": [
+        25,
+        27
+      ],
+      "desc": "Picotazos puerta delantera derecha"
+    },
+    {
+      "piezas": [
+        "paragolpes_delantero"
+      ],
+      "t": [
+        7,
+        8
+      ],
+      "desc": "Posible rayada esquina izquierda"
+    },
+    {
+      "piezas": [
+        "puerta_trasera_dcha"
+      ],
+      "t": [
+        22,
+        24
+      ],
+      "desc": "Posible abolladura leve (baja)"
+    }
+  ],
+  "elisenda": [
+    {
+      "piezas": [
+        "paragolpes_trasero"
+      ],
+      "t": [
+        22,
+        26
+      ],
+      "desc": "Golpe esquina derecha"
+    },
+    {
+      "piezas": [
+        "paragolpes_trasero"
+      ],
+      "t": [
+        23,
+        25
+      ],
+      "desc": "Grieta borde inferior derecho"
+    },
+    {
+      "piezas": [
+        "paragolpes_trasero"
+      ],
+      "t": [
+        21,
+        23
+      ],
+      "desc": "Pliegue bajo matrícula",
+      "opcional": true
+    },
+    {
+      "piezas": [
+        "aleta_trasera_dcha"
+      ],
+      "t": [
+        25,
+        27
+      ],
+      "desc": "Deformación continúa por la aleta"
+    },
+    {
+      "piezas": [
+        "porton"
+      ],
+      "t": [
+        21,
+        22
+      ],
+      "desc": "Rozadura junto al logo"
+    },
+    {
+      "piezas": [
+        "llanta_DD"
+      ],
+      "t": [
+        44,
+        52
+      ],
+      "desc": "Rascadas en la llanta"
+    }
+  ],
+  "jordi": [
+    {
+      "piezas": [
+        "techo"
+      ],
+      "t": null,
+      "desc": "Pintura quemada por el sol"
+    },
+    {
+      "piezas": [
+        "llanta_DI"
+      ],
+      "t": [
+        37,
+        45
+      ],
+      "desc": "Falta el tapacubos"
+    },
+    {
+      "piezas": [
+        "aleta_delantera_izq"
+      ],
+      "t": [
+        35,
+        37
+      ],
+      "desc": "Rozaduras encima del faro"
+    },
+    {
+      "piezas": [
+        "puerta_trasera_dcha"
+      ],
+      "t": [
+        0,
+        2
+      ],
+      "desc": "Rayadas parte baja"
+    },
+    {
+      "piezas": [
+        "faro_izq",
+        "faro_dcha"
+      ],
+      "t": [
+        20,
+        35
+      ],
+      "desc": "Ópticas amarillentas"
+    },
+    {
+      "piezas": [
+        "retrovisor_izq",
+        "retrovisor_dcha"
+      ],
+      "t": [
+        10,
+        48
+      ],
+      "desc": "Carcasas descoloridas"
+    },
+    {
+      "piezas": [
+        "techo"
+      ],
+      "t": [
+        50,
+        52
+      ],
+      "desc": "Pintura desconchada borde izquierdo"
+    },
+    {
+      "piezas": [
+        "capo"
+      ],
+      "t": [
+        22,
+        25
+      ],
+      "desc": "Posible abolladura"
+    },
+    {
+      "piezas": [
+        "capo"
+      ],
+      "t": [
+        15,
+        25
+      ],
+      "desc": "Picotazos de piedra"
+    },
+    {
+      "piezas": [
+        "aleta_trasera_dcha"
+      ],
+      "t": [
+        0,
+        74
+      ],
+      "desc": "Falta tapa de combustible"
+    }
+  ],
+  "sergi": [
+    {
+      "piezas": [
+        "puerta_delantera_izq"
+      ],
+      "t": [
+        7,
+        10
+      ],
+      "desc": "Rayada bajo la maneta"
+    },
+    {
+      "piezas": [
+        "puerta_trasera_izq"
+      ],
+      "t": [
+        5,
+        8
+      ],
+      "desc": "Marcas zona baja"
+    },
+    {
+      "piezas": [
+        "paragolpes_delantero"
+      ],
+      "t": [
+        13,
+        17
+      ],
+      "desc": "Picotazos esquina"
+    },
+    {
+      "piezas": [
+        "paragolpes_delantero"
+      ],
+      "t": [
+        15,
+        20
+      ],
+      "desc": "Impactos alrededor de la matrícula"
+    },
+    {
+      "piezas": [
+        "taloneras_dcha",
+        "puerta_delantera_dcha",
+        "puerta_trasera_dcha"
+      ],
+      "t": [
+        25,
+        27
+      ],
+      "desc": "Posible abolladura bajo de puerta"
+    },
+    {
+      "piezas": [
+        "aleta_delantera_dcha"
+      ],
+      "t": [
+        23,
+        25
+      ],
+      "desc": "Posible rayada fina (baja)"
+    },
+    {
+      "piezas": [
+        "paragolpes_trasero"
+      ],
+      "t": [
+        29,
+        31
+      ],
+      "desc": "Picotazos esquina trasera"
+    },
+    {
+      "piezas": [
+        "paragolpes_trasero"
+      ],
+      "t": [
+        4,
+        5
+      ],
+      "desc": "Picotazos esquina trasera (inicio)"
+    }
+  ]
+}

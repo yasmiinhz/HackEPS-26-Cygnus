@@ -1,0 +1,432 @@
+/* Rodi Vision · app móvil (P4)
+ *
+ * Flujo: matrícula -> 4 flancos (N2) -> 4 bandas (N3) -> vuelta 360 (N5) -> informe (N4).
+ * Habla con la API de api/main.py. Si la API no responde, usa datos
+ * de prueba con la misma forma que core/schemas.py y lo avisa en un banner.
+ *
+ * Parámetros de URL:
+ *   ?api=http://localhost:8000   API en otro origen (por defecto, el mismo)
+ *   ?mock                        forzar datos de prueba
+ */
+
+const params = new URLSearchParams(location.search);
+const API = (params.get('api') || '').replace(/\/$/, '');
+let MOCK = params.has('mock');
+
+const POSICIONES = ['DI', 'DD', 'TI', 'TD'];
+const NOMBRE_POS = { DI: 'Delantero izquierdo', DD: 'Delantero derecho', TI: 'Trasero izquierdo', TD: 'Trasero derecho' };
+const LIMITE_SEG = 180; // < 3 min por vehículo (requisito de Rodi)
+
+// Tramos de la vuelta guiada. Izquierda = lado del conductor.
+// Se envían al backend con su segundo de inicio para que el N5 sepa qué lado se ve en cada momento.
+const TRAMOS = [
+  { id: 'frontal',               seg: 6, x: 50, y: 8,   txt: 'Frontal: que se vea la matrícula entera' },
+  { id: 'esquina_delantera_izq', seg: 4, x: 14, y: 14,  txt: 'Camina hacia el lado del conductor' },
+  { id: 'lateral_izquierdo',     seg: 8, x: 10, y: 70,  txt: 'Lateral del conductor: despacio, a 1,5–2 m' },
+  { id: 'esquina_trasera_izq',   seg: 4, x: 14, y: 126, txt: 'Gira por la esquina trasera' },
+  { id: 'trasera',               seg: 6, x: 50, y: 132, txt: 'Trasera: que se vea la matrícula' },
+  { id: 'esquina_trasera_dcha',  seg: 4, x: 86, y: 126, txt: 'Sigue hacia el lado del copiloto' },
+  { id: 'lateral_derecho',       seg: 8, x: 90, y: 70,  txt: 'Lateral del copiloto: despacio, a 1,5–2 m' },
+  { id: 'esquina_delantera_dcha',seg: 4, x: 86, y: 14,  txt: 'Termina en la esquina delantera. ¡Ya casi!' },
+];
+
+const state = {
+  id: null,
+  matricula: '',
+  t0: null,
+  neumaticos: Object.fromEntries(POSICIONES.map(p => [p, { n2: null, n3: null }])),
+  ficha: null,
+};
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+
+/* ---------------- API (con datos de prueba si no responde) ---------------- */
+
+function avisoMock(motivo) {
+  if (!MOCK) {
+    MOCK = true;
+    const b = $('#banner');
+    b.textContent = `API no disponible (${motivo}): usando datos de prueba.`;
+    b.hidden = false;
+  }
+}
+
+async function api(method, path, body) {
+  if (MOCK) return mock(method, path, body);
+  const opts = { method };
+  if (body instanceof FormData) opts.body = body;
+  else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers = { 'Content-Type': 'application/json' }; }
+  try {
+    const r = await fetch(API + path, opts);
+    if (r.status === 404 && path === '/inspeccion') throw new Error('endpoint no implementado');
+    if (!r.ok) throw new Error(`HTTP ${r.status}: ${await r.text()}`);
+    return await r.json();
+  } catch (e) {
+    if (e instanceof TypeError || /no implementado/.test(e.message)) { // red caída o API vacía
+      avisoMock(e.message);
+      return mock(method, path, body);
+    }
+    throw e;
+  }
+}
+
+const espera = ms => new Promise(r => setTimeout(r, ms));
+
+async function mock(method, path, body) {
+  await espera(600);
+  const m = path.match(/^\/inspeccion\/[^/]+\/(flanco|banda|neumatico|video360|informe)\/?([A-Z]{2})?/);
+  if (path === '/inspeccion') return { id_inspeccion: 'mock-' + Date.now() };
+  const tipo = m && m[1], pos = m && m[2];
+  if (tipo === 'flanco') return {
+    nivel: 2, id: `flanco_${pos}`, ancho_mm: 205, perfil_pct: 55, construccion: 'R', construccion_texto: 'radial',
+    llanta_pulgadas: 16, indice_carga: 91, carga_max_kg: 615, codigo_velocidad: 'V', velocidad_max_kmh: 240,
+    dot: { codigo: '3423', semana: 34, anio: 2023, antiguedad_anios: 3 }, marcas: ['M+S'],
+    texto_leido: '205/55 R16 91V DOT 4B2X 3423', confianza: 'alta', errores: [],
+  };
+  if (tipo === 'banda') {
+    const base = pos.startsWith('T') ? 2.8 : 4.7;
+    const prof = { interior: base, centro: +(base + 0.3).toFixed(1), exterior: +(base - 0.1).toFixed(1) };
+    const minima = Math.min(prof.interior, prof.centro, prof.exterior);
+    return { nivel: 3, id: `neum_${pos}`, profundidad_mm: prof, minima_mm: minima, estado: estadoSemaforo(minima),
+             confianza: 'media', metodo: 'mock', errores: [] };
+  }
+  if (tipo === 'neumatico') return { ok: true, ...body };
+  if (tipo === 'video360') return {
+    nivel: 5, id: 'mock', vehiculo: { matricula: state.matricula, modelo: 'Toyota Corolla TS', color: 'Blanco' },
+    recorrido: ['frontal', 'lateral_izquierdo', 'trasera', 'lateral_derecho'],
+    danos: [
+      { n: 1, pieza: 'paragolpes_trasero', posicion: 'esquina_derecha', tipo: 'golpe', descripcion: 'Paragolpes hundido bajo el piloto', confianza: 'alta', estado: 'Confirmado', t_inicio: 22, t_fin: 26, grupo: 1 },
+      { n: 2, pieza: 'aleta_trasera_dcha', posicion: null, tipo: 'abolladura', descripcion: 'La deformación sigue por el lateral', confianza: 'media', estado: 'Confirmado', t_inicio: 25, t_fin: 27, grupo: 1 },
+      { n: 3, pieza: 'llanta_DD', posicion: 'borde', tipo: 'rozadura', descripcion: 'Posibles rascadas en la llanta', confianza: 'baja', estado: 'Pendiente de verificar', t_inicio: 44, t_fin: 52, grupo: null },
+    ],
+    sin_danos: ['frontal', 'capo', 'lateral_izquierdo', 'techo', 'lunas'], notas: ['Datos de prueba'], ficha_url: null, errores: [],
+  };
+  if (tipo === 'informe') return generarInformeLocal();
+  throw new Error('mock: ruta desconocida ' + path);
+}
+
+/* ---------------- Utilidades ---------------- */
+
+function estadoSemaforo(mm) {
+  if (mm == null || isNaN(mm)) return null;
+  if (mm < 1.6) return 'ilegal';
+  if (mm < 3) return 'cambiar';
+  if (mm < 4) return 'planificar';
+  return 'correcto';
+}
+
+function chip(estado) {
+  if (!estado) return '<span class="muted">—</span>';
+  const clase = estado.startsWith('Pendiente') ? 'Pendiente' : estado;
+  return `<span class="chip ${clase}">${estado}</span>`;
+}
+
+function medidaDe(n2) {
+  if (!n2 || n2.ancho_mm == null) return '';
+  return `${n2.ancho_mm}/${n2.perfil_pct ?? '?'} ${n2.construccion ?? ''}${n2.llanta_pulgadas ?? '?'} ${n2.indice_carga ?? ''}${n2.codigo_velocidad ?? ''}`.trim();
+}
+
+function mmss(seg) {
+  seg = Math.max(0, Math.floor(seg));
+  return `${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}`;
+}
+
+function setEstado(card, texto, clase = '') {
+  const s = $('.state', card);
+  s.textContent = texto;
+  s.className = 'state ' + (clase || 'muted');
+}
+
+/* ---------------- Navegación y cronómetro ---------------- */
+
+function ir(n) {
+  $$('.screen').forEach(s => (s.hidden = s.id !== `screen-${n}`));
+  $$('#steps span').forEach(s => {
+    const k = +s.dataset.step;
+    s.classList.toggle('active', k === n);
+    s.classList.toggle('done', k < n);
+  });
+  if (n === 5) cargarInforme();
+  window.scrollTo(0, 0);
+}
+
+function tickTimer() {
+  if (!state.t0) return;
+  const seg = (Date.now() - state.t0) / 1000;
+  const el = $('#hdr-timer');
+  el.textContent = mmss(seg);
+  el.classList.toggle('warn', seg > LIMITE_SEG * 0.8 && seg <= LIMITE_SEG);
+  el.classList.toggle('over', seg > LIMITE_SEG);
+}
+setInterval(tickTimer, 500);
+
+$$('[data-goto]').forEach(b => b.addEventListener('click', () => ir(+b.dataset.goto)));
+
+/* ---------------- 1 · Matrícula ---------------- */
+
+$('#btn-empezar').addEventListener('click', async () => {
+  const mat = $('#in-matricula').value.trim().toUpperCase();
+  if (!mat) { $('#in-matricula').focus(); return; }
+  $('#btn-empezar').disabled = true;
+  try {
+    const r = await api('POST', '/inspeccion', { matricula: mat });
+    state.id = r.id_inspeccion;
+    state.matricula = mat;
+    state.t0 = Date.now();
+    $('#hdr-matricula').textContent = mat; $('#hdr-matricula').hidden = false;
+    $('#hdr-timer').hidden = false;
+    ir(2);
+  } catch (e) {
+    alert('No se pudo crear la inspección: ' + e.message);
+  } finally {
+    $('#btn-empezar').disabled = false;
+  }
+});
+
+/* ---------------- 2 · Flancos (N2) ---------------- */
+
+function montarFlancos() {
+  const cont = $('#flancos');
+  POSICIONES.forEach(pos => {
+    const card = $('#tpl-flanco').content.firstElementChild.cloneNode(true);
+    $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
+    const input = $('input[type=file]', card);
+    input.addEventListener('change', async () => {
+      if (!input.files[0]) return;
+      setEstado(card, 'Leyendo…', 'busy');
+      const fd = new FormData(); fd.append('foto', input.files[0]);
+      try {
+        const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
+        state.neumaticos[pos].n2 = n2;
+        $('[name=medida]', card).value = medidaDe(n2);
+        $('[name=dot]', card).value = n2.dot?.codigo ?? '';
+        if (n2.errores?.length) setEstado(card, n2.errores[0], 'busy');
+        else setEstado(card, `Leído (confianza ${n2.confianza ?? '?'})`, 'ok');
+      } catch (e) {
+        setEstado(card, 'Error: rellena a mano', 'err');
+      }
+      $('.data', card).hidden = false;
+    });
+    $('.save', card).addEventListener('click', async () => {
+      const body = { medida: $('[name=medida]', card).value.trim(), dot: $('[name=dot]', card).value.trim() };
+      try {
+        await api('PUT', `/inspeccion/${state.id}/neumatico/${pos}`, body);
+        state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
+        setEstado(card, 'Corregido a mano', 'ok');
+      } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
+    });
+    cont.appendChild(card);
+  });
+}
+
+/* ---------------- 3 · Bandas (N3) ---------------- */
+
+function pintarSemaforo(card) {
+  const vals = ['interior', 'centro', 'exterior'].map(z => parseFloat($(`[name=${z}]`, card).value.replace(',', '.'))).filter(v => !isNaN(v));
+  const min = vals.length ? Math.min(...vals) : null;
+  $('.semaforo', card).innerHTML = min == null ? '' : `Mínima ${min.toFixed(1)} mm · ${chip(estadoSemaforo(min))}`;
+}
+
+function montarBandas() {
+  const cont = $('#bandas');
+  POSICIONES.forEach(pos => {
+    const card = $('#tpl-banda').content.firstElementChild.cloneNode(true);
+    $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
+    const input = $('input[type=file]', card);
+    input.addEventListener('change', async () => {
+      const files = [...input.files].slice(0, 3);
+      if (!files.length) return;
+      setEstado(card, 'Midiendo…', 'busy');
+      const fd = new FormData(); files.forEach(f => fd.append('fotos', f));
+      try {
+        const n3 = await api('POST', `/inspeccion/${state.id}/banda/${pos}`, fd);
+        state.neumaticos[pos].n3 = n3;
+        ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = n3.profundidad_mm?.[z] ?? ''; });
+        if (n3.errores?.length) setEstado(card, n3.errores[0], 'busy');
+        else setEstado(card, `Medido (confianza ${n3.confianza ?? '?'})`, 'ok');
+      } catch (e) {
+        setEstado(card, 'Error: mide a mano', 'err');
+      }
+      $('.data', card).hidden = false;
+      pintarSemaforo(card);
+    });
+    $$('.zones input', card).forEach(i => i.addEventListener('input', () => pintarSemaforo(card)));
+    $('.save', card).addEventListener('click', async () => {
+      const num = z => { const v = parseFloat($(`[name=${z}]`, card).value.replace(',', '.')); return isNaN(v) ? null : v; };
+      const body = { profundidad_mm: { interior: num('interior'), centro: num('centro'), exterior: num('exterior') } };
+      try {
+        await api('PUT', `/inspeccion/${state.id}/neumatico/${pos}`, body);
+        state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
+        setEstado(card, 'Corregido a mano', 'ok');
+      } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
+    });
+    cont.appendChild(card);
+  });
+}
+
+/* ---------------- 4 · Vuelta 360 guiada (N5) ---------------- */
+
+const rec = { stream: null, recorder: null, chunks: [], t0: 0, idx: -1, tramos: [], timer: null, tick: null, blob: null };
+
+function pintarProgreso() {
+  $('#rec-progress').innerHTML = TRAMOS.map((_, i) =>
+    `<i class="${i < rec.idx ? 'done' : i === rec.idx ? 'now' : ''}"></i>`).join('');
+}
+
+function mimeSoportado() {
+  const opciones = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
+  return opciones.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+}
+
+async function abrirCamara() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    alert('Este navegador no permite grabar desde la página. Usa la opción de subir o grabar el vídeo.');
+    return;
+  }
+  try {
+    rec.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    $('#rec-video').srcObject = rec.stream;
+    $('#btn-rec').disabled = false;
+    $('#rec-instr').textContent = 'Colócate delante del coche y pulsa «Grabar»';
+  } catch (e) {
+    alert('No se pudo abrir la cámara (¿HTTPS y permisos?): ' + e.message);
+  }
+}
+
+function irATramo(i) {
+  clearTimeout(rec.timer);
+  if (i >= TRAMOS.length) { pararGrabacion(); return; }
+  rec.idx = i;
+  const t = TRAMOS[i];
+  rec.tramos.push({ tramo: t.id, t_inicio: +((performance.now() - rec.t0) / 1000).toFixed(1) });
+  $('#rec-instr').textContent = t.txt;
+  $('#rec-dot').setAttribute('cx', t.x);
+  $('#rec-dot').setAttribute('cy', t.y);
+  pintarProgreso();
+  if (navigator.vibrate) navigator.vibrate(60);
+  rec.timer = setTimeout(() => irATramo(i + 1), t.seg * 1000);
+}
+
+function empezarGrabacion() {
+  rec.chunks = []; rec.tramos = []; rec.blob = null;
+  const mime = mimeSoportado();
+  // ~2,5 Mbps: calidad de sobra para ver daños y un vídeo de 45 s pesa unos 15 MB (sube mucho más rápido)
+  const opciones = { videoBitsPerSecond: 2_500_000, ...(mime ? { mimeType: mime } : {}) };
+  rec.recorder = new MediaRecorder(rec.stream, opciones);
+  rec.recorder.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
+  rec.recorder.onstop = () => {
+    rec.blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || 'video/webm' });
+    $('#rec-preview').src = URL.createObjectURL(rec.blob);
+    $('#rec-result').hidden = false;
+  };
+  rec.recorder.start(1000);
+  rec.t0 = performance.now();
+  $('#rec-time').classList.add('on');
+  rec.tick = setInterval(() => { $('#rec-time').textContent = mmss((performance.now() - rec.t0) / 1000); }, 250);
+  $('#btn-rec').textContent = 'Parar';
+  $('#btn-next').disabled = false;
+  irATramo(0);
+}
+
+function pararGrabacion() {
+  clearTimeout(rec.timer); clearInterval(rec.tick);
+  if (rec.recorder && rec.recorder.state !== 'inactive') rec.recorder.stop();
+  rec.idx = TRAMOS.length; pintarProgreso();
+  $('#rec-time').classList.remove('on');
+  $('#rec-instr').textContent = 'Vuelta completa. Revisa el vídeo y pulsa «Analizar».';
+  $('#btn-rec').textContent = 'Grabar';
+  $('#btn-next').disabled = true;
+}
+
+async function enviarVideo(fichero, tramos) {
+  const fd = new FormData();
+  fd.append('video', fichero, fichero.name || `vuelta360.${(fichero.type || '').includes('mp4') ? 'mp4' : 'webm'}`);
+  if (tramos?.length) fd.append('tramos', JSON.stringify(tramos));
+  const t0 = Date.now();
+  const pinta = () => { $('#danos').innerHTML = `<article class="card"><span class="state busy">Analizando el vídeo con IA y preparando la ficha… ${mmss((Date.now() - t0) / 1000)}</span><p class="muted">Suele tardar 1–2 minutos. Mientras, puedes revisar los neumáticos.</p></article>`; };
+  pinta(); const reloj = setInterval(pinta, 1000);
+  try {
+    state.ficha = await api('POST', `/inspeccion/${state.id}/video360`, fd);
+    clearInterval(reloj);
+    pintarDanos();
+  } catch (e) {
+    clearInterval(reloj);
+    $('#danos').innerHTML = `<article class="card"><span class="state err">Error al analizar: ${e.message}</span></article>`;
+  }
+}
+
+function pintarDanos() {
+  const f = state.ficha;
+  if (!f) return;
+  const filas = f.danos.map(d => `
+    <tr><td>${d.n}</td><td>${d.pieza.replaceAll('_', ' ')}${d.posicion ? ' · ' + d.posicion.replaceAll('_', ' ') : ''}<br>
+      <span class="muted">${d.descripcion}</span></td><td>${chip(d.estado)}</td></tr>`).join('');
+  $('#danos').innerHTML = `
+    <article class="card">
+      <header class="card-h"><b>${f.danos.length} desperfecto(s)</b><span class="muted">${f.vehiculo?.modelo ?? ''} ${f.vehiculo?.color ?? ''}</span></header>
+      <table class="tabla"><tr><th>Nº</th><th>Zona</th><th>Estado</th></tr>${filas}</table>
+      ${f.sin_danos?.length ? `<p class="muted">Sin daños apreciables en: ${f.sin_danos.join(', ')}.</p>` : ''}
+      ${f.errores?.length ? `<p class="state err">${f.errores.join(' · ')}</p>` : ''}
+      ${f.ficha_url ? `<a class="btn small" href="${API + f.ficha_url}" target="_blank">Ver ficha de entrada</a>` : ''}
+    </article>`;
+}
+
+$('#btn-cam').addEventListener('click', abrirCamara);
+$('#btn-rec').addEventListener('click', () => (rec.recorder?.state === 'recording' ? pararGrabacion() : empezarGrabacion()));
+$('#btn-next').addEventListener('click', () => irATramo(rec.idx + 1));
+$('#btn-repetir').addEventListener('click', () => { $('#rec-result').hidden = true; rec.idx = -1; pintarProgreso(); });
+$('#btn-enviar').addEventListener('click', () => rec.blob && enviarVideo(rec.blob, rec.tramos));
+$('#in-video').addEventListener('change', e => e.target.files[0] && enviarVideo(e.target.files[0], null));
+
+/* ---------------- 5 · Informe (N4) ---------------- */
+
+function generarInformeLocal() {
+  // Solo para datos de prueba: el informe real lo genera core/n4_informe.py.
+  const neumaticos = POSICIONES.map(pos => {
+    const n = state.neumaticos[pos];
+    const prof = n.manual?.profundidad_mm || n.n3?.profundidad_mm || {};
+    const vals = Object.values(prof).filter(v => v != null);
+    const minima = vals.length ? Math.min(...vals) : null;
+    return { posicion: pos, medida: n.manual?.medida || medidaDe(n.n2) || null,
+             antiguedad_anios: n.n2?.dot?.antiguedad_anios ?? null, minima_mm: minima, estado: estadoSemaforo(minima), avisos: [] };
+  });
+  const malos = neumaticos.filter(n => n.estado === 'cambiar' || n.estado === 'ilegal').map(n => n.posicion);
+  const ejes = [];
+  if (malos.some(p => p.startsWith('D'))) ejes.push('delantero');
+  if (malos.some(p => p.startsWith('T'))) ejes.push('trasero');
+  return { nivel: 4, matricula: state.matricula, neumaticos,
+           recomendacion: ejes.length ? `Cambiar el eje ${ejes.join(' y el ')}` : 'Neumáticos en buen estado', informe_url: null, errores: [] };
+}
+
+async function cargarInforme() {
+  const cont = $('#informe');
+  cont.innerHTML = '<p class="muted">Generando informe…</p>';
+  try {
+    const inf = await api('GET', `/inspeccion/${state.id}/informe`);
+    const seg = state.t0 ? (Date.now() - state.t0) / 1000 : null;
+    cont.innerHTML = `
+      <table class="tabla">
+        <tr><th>Neumático</th><th>Medida</th><th>Mín.</th><th>Estado</th></tr>
+        ${inf.neumaticos.map(n => `<tr><td>${NOMBRE_POS[n.posicion] ?? n.posicion}</td><td>${n.medida ?? '—'}</td>
+          <td>${n.minima_mm != null ? n.minima_mm.toFixed(1) + ' mm' : '—'}</td><td>${chip(n.estado)}</td></tr>`).join('')}
+      </table>
+      <div class="recomendacion">Recomendación: ${inf.recomendacion ?? '—'}</div>
+      ${inf.informe_url ? `<a class="btn primary" href="${API + inf.informe_url}" target="_blank">Ver informe PDF</a>` : ''}
+      ${state.ficha ? `<p class="muted">Ficha de carrocería: ${state.ficha.danos.length} desperfecto(s) registrados.</p>` : ''}
+      ${seg != null ? `<p class="tiempo">Tiempo de inspección: <b>${mmss(seg)}</b> ${seg <= LIMITE_SEG ? '✓ menos de 3 min' : '· más de 3 min'}</p>` : ''}`;
+  } catch (e) {
+    cont.innerHTML = `<p class="state err">No se pudo generar el informe: ${e.message}</p>`;
+  }
+}
+
+$('#btn-nueva').addEventListener('click', () => location.reload());
+
+/* ---------------- Arranque ---------------- */
+
+montarFlancos();
+montarBandas();
+pintarProgreso();
+if (MOCK) { $('#banner').textContent = 'Modo prueba: datos falsos.'; $('#banner').hidden = false; }

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Informe de inspección de entrada · {{ ficha.vehiculo.matricula or ficha.id }}</title>
+<style>
+  @page { size: A4; margin: 14mm 14mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1f2328; font-size: 11pt; margin: 0; background: #e9ebee; }
+  .pagina { background: #fff; width: 210mm; min-height: 297mm; margin: 12px auto; padding: 14mm; position: relative; page-break-after: always; }
+  .pagina:last-child { page-break-after: auto; }
+  .cab { display: flex; justify-content: space-between; border-bottom: 1px solid #d0d4da; padding-bottom: 6px; font-size: 9.5pt; }
+  .cab b { letter-spacing: .3px; }
+  .cab span { color: #6b7280; }
+  .pie { position: absolute; left: 14mm; right: 14mm; bottom: 10mm; display: flex; justify-content: space-between; font-size: 8.5pt; color: #6b7280; border-top: 1px solid #d0d4da; padding-top: 5px; }
+  h1 { font-size: 21pt; margin: 18px 0 2px; }
+  h2 { font-size: 14pt; margin: 18px 0 8px; }
+  .sub { color: #6b7280; margin: 0 0 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  .datos td { padding: 7px 6px; border-bottom: 1px solid #e3e6ea; vertical-align: top; }
+  .datos td.k { color: #6b7280; font-size: 9.5pt; width: 15%; font-weight: 600; }
+  .linea { color: #9aa1aa; }
+  .resumen { display: grid; grid-template-columns: 1fr 52mm; gap: 8mm; align-items: start; }
+  .lista th { text-align: left; font-size: 9.5pt; background: #f3f4f6; padding: 7px 6px; }
+  .lista td { padding: 8px 6px; border-bottom: 1px solid #e3e6ea; }
+  .Confirmado { color: #c62828; }
+  .Pendiente { color: #8a6d00; }
+  .portada { width: 100%; border-radius: 3px; }
+  .croquis { width: 100%; max-height: 95mm; margin-top: 6mm; }
+  .limpio { font-size: 9.5pt; color: #6b7280; margin-top: 8px; }
+  .dano { display: grid; grid-template-columns: 42mm 72mm 1fr; gap: 5mm; padding: 6mm 0; border-bottom: 1px solid #e3e6ea; break-inside: avoid; }
+  .dano img { width: 100%; border-radius: 2px; }
+  .dano .sinimg { height: 40mm; background: #f3f4f6; display: flex; align-items: center; justify-content: center; color: #9aa1aa; font-size: 9pt; }
+  .dano h3 { margin: 0 0 6px; font-size: 13pt; }
+  .dano h3 .num { color: #c62828; }
+  .dano .nota { font-size: 8.5pt; color: #6b7280; margin-top: 8px; }
+  .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .check i { width: 13px; height: 13px; border: 1px solid #6b7280; display: inline-block; }
+  .rayas div { border-bottom: 1px solid #d0d4da; height: 9mm; }
+  .firmas { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 10mm; }
+  .firmas table { border: 1px solid #d0d4da; }
+  .firmas th { background: #f3f4f6; text-align: left; padding: 6px; font-size: 10pt; }
+  .firmas td { border-top: 1px solid #d0d4da; padding: 6px; height: 14mm; font-size: 9pt; color: #6b7280; font-weight: 600; vertical-align: top; }
+  .firmas tr:last-child td { height: 30mm; }
+  .notas { font-size: 8.5pt; color: #6b7280; margin-top: 10px; }
+  @media print { body { background: #fff; } .pagina { margin: 0; width: auto; min-height: auto; padding: 0; } .pie { position: fixed; left: 0; right: 0; bottom: 0; } }
+</style>
+</head>
+<body>
+{% set mat = ficha.vehiculo.matricula or '—' %}
+
+<section class="pagina">
+  <div class="cab"><b>RODI MOTOR SERVICES</b><span>Informe de inspección de entrada · {{ mat }}</span></div>
+  <h1>Informe de estado del vehículo</h1>
+  <p class="sub">Revisión exterior a la entrada en taller</p>
+  <table class="datos">
+    <tr><td class="k">Matrícula</td><td>{{ mat }}</td><td class="k">Fecha del informe</td><td>{{ fecha }}</td></tr>
+    <tr><td class="k">Vehículo</td><td>{{ ficha.vehiculo.modelo or '—' }}</td><td class="k">Nº de orden</td><td class="linea">________________________</td></tr>
+    <tr><td class="k">Color</td><td>{{ (ficha.vehiculo.color or '—')|capitalize }}</td><td class="k">Kilómetros</td><td class="linea">________________________</td></tr>
+    <tr><td class="k">Cliente</td><td class="linea">________________________</td><td class="k">Centro</td><td class="linea">________________________</td></tr>
+  </table>
+
+  <div class="resumen">
+    <div>
+      <h2>Resumen</h2>
+      <p>{{ resumen }}</p>
+      {% if ficha.danos %}
+      <table class="lista">
+        <tr><th>Nº</th><th>Zona</th><th>Estado</th></tr>
+        {% for x in detalles %}
+        <tr><td><b>{{ x.d.n }}</b></td><td>{{ x.zona }}</td>
+            <td class="{{ 'Confirmado' if x.d.estado == 'Confirmado' else 'Pendiente' }}">{{ x.d.estado }}</td></tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      {% if sin_danos %}<p class="limpio">Sin daños apreciables en: {{ sin_danos }}.</p>{% endif %}
+    </div>
+    <div>
+      {% if portada %}<img class="portada" src="{{ portada }}" alt="Vehículo">{% endif %}
+      {{ croquis|safe }}
+    </div>
+  </div>
+  <div class="pie"><span>Documento generado a partir del vídeo de inspección 360° del vehículo.</span><span>Página 1</span></div>
+</section>
+
+{% if detalles %}
+<section class="pagina">
+  <div class="cab"><b>RODI MOTOR SERVICES</b><span>Informe de inspección de entrada · {{ mat }}</span></div>
+  <h2>Detalle de los desperfectos</h2>
+  {% for x in detalles %}
+  <div class="dano">
+    {% if x.general %}<img src="{{ x.general }}" alt="Vista general daño {{ x.d.n }}">{% else %}<div class="sinimg">Sin imagen</div>{% endif %}
+    {% if x.zoom %}<img src="{{ x.zoom }}" alt="Ampliación daño {{ x.d.n }}">{% else %}<div class="sinimg">Ampliación no disponible</div>{% endif %}
+    <div>
+      <h3><span class="num">{{ x.d.n }}</span> {{ x.zona }}</h3>
+      <p>{{ x.d.descripcion }}</p>
+      <p><b>Estado:</b> <span class="{{ 'Confirmado' if x.d.estado == 'Confirmado' else 'Pendiente' }}"><b>{{ x.d.estado }}</b></span></p>
+      <p class="nota">Izquierda: vista general. Derecha: ampliación de la zona.{% if x.d.t_inicio is not none %} Vídeo: {{ '%d:%02d'|format(x.d.t_inicio // 60, x.d.t_inicio % 60) }}.{% endif %}</p>
+    </div>
+  </div>
+  {% endfor %}
+  {% if ficha.notas %}
+  <div class="notas"><b>Notas de la inspección:</b>
+    <ul>{% for n in ficha.notas %}<li>{{ n }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <div class="pie"><span>Documento generado a partir del vídeo de inspección 360° del vehículo.</span><span>Página 2</span></div>
+</section>
+{% endif %}
+
+<section class="pagina">
+  <div class="cab"><b>RODI MOTOR SERVICES</b><span>Informe de inspección de entrada · {{ mat }}</span></div>
+  <h2>Conformidad del cliente</h2>
+  <p>El cliente declara haber revisado el vehículo junto al personal de Rodi Motor Services y está conforme con el estado descrito en este informe a la entrada en taller. Cualquier desperfecto no recogido aquí deberá indicarse en el apartado de observaciones antes de firmar.</p>
+  <div class="check"><i></i> Conforme con el informe</div>
+  <div class="check"><i></i> Conforme con observaciones (indicadas abajo)</div>
+  <p class="sub" style="margin-top:12px"><b>Observaciones</b></p>
+  <div class="rayas"><div></div><div></div><div></div><div></div></div>
+  <div class="firmas">
+    <table><tr><th>Cliente</th></tr><tr><td>Nombre y apellidos</td></tr><tr><td>DNI / NIE</td></tr><tr><td>Fecha</td></tr><tr><td>Firma</td></tr></table>
+    <table><tr><th>Recepción · Rodi Motor Services</th></tr><tr><td>Nombre y apellidos</td></tr><tr><td>DNI / NIE</td></tr><tr><td>Fecha</td></tr><tr><td>Firma</td></tr></table>
+  </div>
+  <div class="pie"><span>Documento generado a partir del vídeo de inspección 360° del vehículo.</span><span>Página 3</span></div>
+</section>
+</body>
+</html>
