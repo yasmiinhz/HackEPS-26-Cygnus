@@ -112,7 +112,7 @@ class ResultadoN1(BaseModel):
     carga_max_kg: Optional[int] = None
     codigo_velocidad: Optional[str] = None
     velocidad_max_kmh: Optional[int] = None
-    dot: Optional[int] = None
+    dot: Optional[str] = None  # texto: "0423" debe conservar el cero (semana 04 de 2023)
     errores: list[str] = Field(default_factory=list)
 
 
@@ -172,6 +172,7 @@ class NeumaticoInforme(BaseModel):
     minima_mm: Optional[float] = None
     estado: Optional[Estado] = None
     avisos: list[str] = Field(default_factory=list)
+    profundidad_mm: Optional[Profundidades] = None  # zonas del N3, si las hay
 
     @model_validator(mode="after")
     def _completar(self) -> "NeumaticoInforme":
@@ -248,7 +249,7 @@ class FichaN5(BaseModel):
 __all__ = [
     "Posicion", "Zona", "Estado", "Confianza", "EstadoDano", "Lado", "Pieza", "TipoDano",
     "estado_semaforo", "estado_desde_confianza",
-    "Dot", "ResultadoN1", "ResultadoN2",
+    "ResultadoN1", "ResultadoN2",
     "Profundidades", "ResultadoN3",
     "NeumaticoInforme", "InformeN4",
     "Vehiculo", "Dano", "FichaN5",

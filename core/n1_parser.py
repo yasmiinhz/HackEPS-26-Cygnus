@@ -56,6 +56,6 @@ def analizar_n1(texto: str, id: str = "n1") -> dict:
     else:
         errores.append(f"código de velocidad desconocido: {vel}")
 
-    dot = g["dot"]
+    dot = g["dot"]  # se queda como texto para no perder el cero de "0423"
 
     return ResultadoN1(id=id, **campos, dot=dot, errores=errores).model_dump()
