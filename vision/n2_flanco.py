@@ -190,6 +190,19 @@ def _parsear_dot(codigo, hoy=None):
             "antiguedad_anios": round((hoy - fabricado).days / 365.25, 1)}, None
 
 
+def formato_corto(r):
+    def v(x):
+        if x is None:
+            return "?"
+        return str(int(x)) if isinstance(x, float) and x.is_integer() else str(x)
+    texto = (f'{v(r.get("ancho_mm"))}/{v(r.get("perfil_pct"))} '
+             f'{r.get("construccion") or "R"}{v(r.get("llanta_pulgadas"))} '
+             f'{v(r.get("indice_carga"))}{v(r.get("codigo_velocidad"))}')
+    if r.get("dot"):
+        texto += f' {r["dot"]["codigo"]}'
+    return texto
+
+
 def analizar_n2(ruta_img, cliente=None):
     cliente = cliente or _cliente()
     errores = []
@@ -230,7 +243,7 @@ def analizar_n2(ruta_img, cliente=None):
         if dot is None:
             confianza["dot"] = "baja"
 
-    return {
+    salida = {
         "nivel": 2,
         "id": Path(ruta_img).stem,
         "ancho_mm": r.get("ancho_mm"),
@@ -247,15 +260,20 @@ def analizar_n2(ruta_img, cliente=None):
         "confianza": confianza,
         "errores": errores,
     }
+    salida["codigo_neumatico"] = formato_corto(salida)
+    return salida
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Uso: python -m vision.n2_flanco foto1.jpg [foto2.heic ...]")
+    args = [a for a in sys.argv[1:] if a != "--corto"]
+    corto = "--corto" in sys.argv
+    if not args:
+        print("Uso: python -m vision.n2_flanco [--corto] foto1.jpg [foto2.heic ...]")
         sys.exit(1)
     cliente = _cliente()
-    for ruta in sys.argv[1:]:
+    for ruta in args:
         t = time.time()
-        print(json.dumps(analizar_n2(ruta, cliente), ensure_ascii=False, indent=2))
+        r = analizar_n2(ruta, cliente)
+        print(r["codigo_neumatico"] if corto else json.dumps(r, ensure_ascii=False, indent=2))
         if os.getenv("N2_DEBUG"):
             print(f"nitidez={_nitidez(_cargar(ruta)):.0f}  tiempo={time.time() - t:.1f}s", file=sys.stderr)
