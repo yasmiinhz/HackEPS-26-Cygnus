@@ -47,9 +47,16 @@ class TestMedida(unittest.TestCase):
         self.assertIsNone(r["codigo_velocidad"])
         self.assertTrue(any("más de 240" in e for e in r["errores"]))
 
-    def test_carga_doble_usa_la_primera(self):
+    def test_carga_doble_guarda_las_dos(self):
         r = n1("225/45 R17 94/91V 3423")
         self.assertEqual((r["indice_carga"], r["carga_max_kg"]), (94, 670))
+        self.assertEqual((r["indice_carga_2"], r["carga_max_kg_2"]), (91, 615))
+        self.assertEqual(r["codigo_velocidad"], "V")
+
+    def test_carga_simple_deja_la_segunda_a_none(self):
+        r = n1("205/55 R16 91V 3423")
+        self.assertIsNone(r["indice_carga_2"])
+        self.assertIsNone(r["carga_max_kg_2"])
 
     def test_carga_y_velocidad_entre_parentesis(self):
         r = n1("245/40 ZR19 (98Y) XL 0522")

@@ -104,12 +104,16 @@ def analizar_n1(texto: str, id: str = "n1", hoy: Optional[date] = None) -> dict:
         campos["construccion_texto"] = CONSTRUCCION_TEXTO[constr]
 
         if g["carga"]:
-            indice = int(g["carga"])  # con carga doble (94/91) manda la primera
-            if indice in CARGA_KG:
-                campos["indice_carga"] = indice
-                campos["carga_max_kg"] = CARGA_KG[indice]
-            else:
-                errores.append(f"índice de carga desconocido: {indice}")
+            # Carga doble (94/91): la primera es rueda simple, la segunda rueda gemela
+            for sufijo, valor in (("", g["carga"]), ("_2", g["carga2"])):
+                if not valor:
+                    continue
+                indice = int(valor)
+                if indice in CARGA_KG:
+                    campos[f"indice_carga{sufijo}"] = indice
+                    campos[f"carga_max_kg{sufijo}"] = CARGA_KG[indice]
+                else:
+                    errores.append(f"índice de carga desconocido: {indice}")
         else:
             errores.append("índice de carga no encontrado")
 

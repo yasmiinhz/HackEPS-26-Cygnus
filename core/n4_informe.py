@@ -97,6 +97,8 @@ def medida_desde_flanco(flanco: dict) -> Optional[str]:
         return None
     texto = f"{ancho}/{perfil} {flanco.get('construccion') or 'R'}{llanta}"
     carga, vel = flanco.get("indice_carga"), flanco.get("codigo_velocidad")
+    if carga and flanco.get("indice_carga_2"):
+        carga = f"{carga}/{flanco['indice_carga_2']}"
     if carga or vel:
         texto += f" {carga or ''}{vel or ''}"
     return texto
