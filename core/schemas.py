@@ -102,6 +102,7 @@ def _redondear_mm(v: Optional[float]) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 class ResultadoN1(BaseModel):
+    nivel: Literal[1] = 1
     id: str
     ancho_mm: Optional[int] = None
     perfil_pct: Optional[int] = None
