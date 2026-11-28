@@ -18,6 +18,9 @@ opencv-python-headless
 numpy
 pillow
 
+# Tests
+pytest
+
 # Informes (N4, N5)
 jinja2
 
