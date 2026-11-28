@@ -1,0 +1,17 @@
+{
+  "nivel": 2,
+  "id": "IMG_7832",
+  "ancho_mm": 205,
+  "perfil_pct": 55,
+  "construccion": "R",
+  "construccion_texto": "radial",
+  "llanta_pulgadas": 16,
+  "indice_carga": 94,
+  "carga_max_kg": 670,
+  "codigo_velocidad": "W",
+  "velocidad_max_kmh": 270,
+  "dot": "2125",
+  "errores": [],
+  "texto_leido": "GOODYEAR | EfficientGrip | 205/55R16 94W | OUTSIDE | RADIAL TUBELESS | EXTRA LOAD | MADE IN POLAND | DOT A5OF JA1R 2925 | DOT 1A5DF WX1R 2125",
+  "confianza": "alta"
+}
