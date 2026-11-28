@@ -20,5 +20,6 @@ pillow
 
 # Informes (N4, N5)
 jinja2
+playwright              # HTML -> PDF. Tras instalar: playwright install chromium
 
 # Nota: el N5 necesita ffmpeg instalado en el sistema

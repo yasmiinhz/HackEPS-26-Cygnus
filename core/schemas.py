@@ -101,14 +101,6 @@ def _redondear_mm(v: Optional[float]) -> Optional[float]:
 # N1 y N2 · datos del flanco
 # ---------------------------------------------------------------------------
 
-
-class Dot(BaseModel):
-    codigo: Optional[str] = None  # los 4 últimos dígitos, p. ej. "3423"
-    semana: Optional[int] = Field(default=None, ge=1, le=53)
-    anio: Optional[int] = None
-    antiguedad_anios: Optional[int] = Field(default=None, ge=0)
-
-
 class ResultadoN1(BaseModel):
     nivel: Literal[1] = 1
     id: str
@@ -121,8 +113,7 @@ class ResultadoN1(BaseModel):
     carga_max_kg: Optional[int] = None
     codigo_velocidad: Optional[str] = None
     velocidad_max_kmh: Optional[int] = None
-    dot: Dot = Field(default_factory=Dot)
-    marcas: list[str] = Field(default_factory=list)  # "M+S", "3PMSF", "XL"...
+    dot: Optional[str] = None  # texto: "0423" debe conservar el cero (semana 04 de 2023)
     errores: list[str] = Field(default_factory=list)
 
 
@@ -182,6 +173,7 @@ class NeumaticoInforme(BaseModel):
     minima_mm: Optional[float] = None
     estado: Optional[Estado] = None
     avisos: list[str] = Field(default_factory=list)
+    profundidad_mm: Optional[Profundidades] = None  # zonas del N3, si las hay
 
     @model_validator(mode="after")
     def _completar(self) -> "NeumaticoInforme":
@@ -258,7 +250,7 @@ class FichaN5(BaseModel):
 __all__ = [
     "Posicion", "Zona", "Estado", "Confianza", "EstadoDano", "Lado", "Pieza", "TipoDano",
     "estado_semaforo", "estado_desde_confianza",
-    "Dot", "ResultadoN1", "ResultadoN2",
+    "ResultadoN1", "ResultadoN2",
     "Profundidades", "ResultadoN3",
     "NeumaticoInforme", "InformeN4",
     "Vehiculo", "Dano", "FichaN5",
