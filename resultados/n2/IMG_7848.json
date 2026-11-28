@@ -1,0 +1,19 @@
+{
+  "nivel": 2,
+  "id": "IMG_7848",
+  "ancho_mm": null,
+  "perfil_pct": null,
+  "construccion": null,
+  "construccion_texto": null,
+  "llanta_pulgadas": null,
+  "indice_carga": null,
+  "carga_max_kg": null,
+  "codigo_velocidad": null,
+  "velocidad_max_kmh": null,
+  "dot": "1624",
+  "errores": [
+    "medida no reconocida: se espera algo como '205/55 R16 91V'"
+  ],
+  "texto_leido": "TREADWEAR 400 TRACTION A TEMPERATURE A | OUTSIDE | DOT 1UA 8KFDFF 1624 | DOT 1UA 8KFDFF 1624",
+  "confianza": "alta"
+}
