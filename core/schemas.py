@@ -113,6 +113,8 @@ class ResultadoN1(BaseModel):
     llanta_pulgadas: Optional[int] = None
     indice_carga: Optional[int] = None
     carga_max_kg: Optional[int] = None
+    indice_carga_2: Optional[int] = None  # carga doble "94/91": el 91 (rueda gemela)
+    carga_max_kg_2: Optional[int] = None
     codigo_velocidad: Optional[str] = None
     velocidad_max_kmh: Optional[int] = None
     dot: Optional[str] = None  # texto: "0423" debe conservar el cero (semana 04 de 2023)
