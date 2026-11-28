@@ -318,6 +318,18 @@ class TestSalida(unittest.TestCase):
             self.assertIn("Cambiar el eje trasero.", ruta.read_text(encoding="utf-8"))
         self.assertTrue(self.informe["informe_url"].endswith("/6494MGP.html"))
 
+    def test_guardar_pdf(self):
+        try:
+            import playwright  # noqa: F401
+        except ImportError:
+            self.skipTest("Playwright no está instalado")
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = guardar_informe(self.informe, tmp, pdf=True, fecha="28/11/2026")
+            self.assertEqual(ruta.name, "6494MGP.pdf")
+            self.assertTrue(ruta.read_bytes().startswith(b"%PDF"))
+            self.assertTrue((Path(tmp) / "6494MGP.html").exists())  # el HTML se guarda también
+        self.assertTrue(self.informe["informe_url"].endswith("/6494MGP.pdf"))
+
     def test_guardar_sin_matricula(self):
         informe = generar({"DI": {"minima_mm": 5}})
         with tempfile.TemporaryDirectory() as tmp:

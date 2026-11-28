@@ -324,25 +324,53 @@ def renderizar_html(informe: dict, fecha: Optional[str] = None, **contexto: Any)
     return env.get_template(PLANTILLA).render(informe=informe, fecha=fecha, **contexto)
 
 
+def html_a_pdf(ruta_html: Path, ruta_pdf: Path) -> None:
+    """Imprime un HTML a PDF A4 con Chromium (Playwright), como Ctrl+P en Chrome.
+
+    Se abre el fichero (no un texto suelto) para que las rutas relativas de las
+    imágenes se resuelvan respecto a su carpeta.
+    """
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError("Para PDF instala Playwright: pip install playwright "
+                           "y después: playwright install chromium") from exc
+
+    try:
+        with sync_playwright() as p:
+            navegador = p.chromium.launch()
+            try:
+                pagina = navegador.new_page()
+                # networkidle: espera a la fuente de Google; sin internet usa la de reserva
+                pagina.goto(Path(ruta_html).resolve().as_uri(), wait_until="networkidle")
+                pagina.pdf(path=str(ruta_pdf), format="A4",
+                           print_background=True,      # colores del semáforo y etiquetas
+                           prefer_css_page_size=True)  # márgenes y pie del @page de la plantilla
+            finally:
+                navegador.close()
+    except PlaywrightError as exc:
+        if "Executable doesn't exist" in str(exc):
+            raise RuntimeError("Falta el navegador de Playwright: playwright install chromium") from exc
+        raise
+
+
 def guardar_informe(informe: dict, carpeta: str | Path = "informes", pdf: bool = False,
                     **contexto: Any) -> Path:
-    """Guarda el informe como HTML (o PDF con WeasyPrint) y rellena ``informe_url``."""
+    """Guarda el informe como HTML y, con ``pdf=True``, también como PDF.
+
+    Devuelve la ruta del PDF (o del HTML) y rellena ``informe_url`` con ella.
+    """
     carpeta = Path(carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
     nombre = "".join(c for c in (informe.get("matricula") or "sin_matricula") if c.isalnum() or c == "_")
-    html = renderizar_html(informe, **contexto)
 
+    ruta = carpeta / f"{nombre}.html"
+    ruta.write_text(renderizar_html(informe, **contexto), encoding="utf-8")
     if pdf:
-        try:
-            from weasyprint import HTML  # opcional: pip install weasyprint
-        except ImportError as exc:
-            raise RuntimeError("Para PDF instala WeasyPrint (pip install weasyprint) "
-                               "o imprime el HTML a PDF desde el navegador.") from exc
-        ruta = carpeta / f"{nombre}.pdf"
-        HTML(string=html, base_url=str(RAIZ)).write_pdf(ruta)
-    else:
-        ruta = carpeta / f"{nombre}.html"
-        ruta.write_text(html, encoding="utf-8")
+        ruta_pdf = carpeta / f"{nombre}.pdf"
+        html_a_pdf(ruta, ruta_pdf)
+        ruta = ruta_pdf
 
     informe["informe_url"] = f"/{carpeta.name}/{ruta.name}"
     return ruta
@@ -357,7 +385,7 @@ def _main(argv: Optional[Iterable[str]] = None) -> None:
     p = argparse.ArgumentParser(description="Genera el informe de neumáticos (N4).")
     p.add_argument("entrada", help="JSON con matricula y neumaticos (y opcional ficha, datos, vehiculo)")
     p.add_argument("--salida", default="informes", help="carpeta donde guardar el informe")
-    p.add_argument("--pdf", action="store_true", help="generar PDF (requiere WeasyPrint)")
+    p.add_argument("--pdf", action="store_true", help="generar también el PDF (requiere Playwright)")
     args = p.parse_args(list(argv) if argv is not None else None)
 
     entrada = json.loads(Path(args.entrada).read_text(encoding="utf-8"))
