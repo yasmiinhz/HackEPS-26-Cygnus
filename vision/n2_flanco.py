@@ -1,1 +1,189 @@
-"""N2: lectura del flanco (P2)."""
+import json
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+import cv2
+import numpy as np
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from PIL import Image
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
+load_dotenv()
+
+MODELO = os.getenv("GEMINI_MODEL", "gemini-4-neon")
+
+PROMPT_FLANCO = """Eres un experto en neumáticos que lee el texto en relieve del flanco a partir de fotos.
+Recibes 2 imágenes del MISMO neumático y mismo encuadre: la original y una versión en gris con el
+relieve realzado. Combina lo que veas en ambas.
+El texto es negro sobre goma negra y puede estar curvado, girado o boca abajo.
+Lee SOLO el neumático principal (el más grande y centrado). Ignora otros neumáticos de fondo.
+
+QUÉ BUSCAR
+- Medida: como 205/55 R16 91V. Puede llevar prefijo (P, LT), "ZR" o doble índice de carga (91/89).
+- DOT: "DOT" seguido de grupos de letras y números. La fecha son 4 dígitos (semana+año, 3423 = semana 34
+  de 2023), normalmente en un óvalo aparte al final. Si solo hay 3 dígitos, devuélvelos tal cual.
+- Marcas extra: M+S, 3PMSF, XL, Run Flat (RFT, ROF, SSR...).
+- Fabricante y modelo.
+
+Devuelve SOLO este JSON:
+{"texto_leido": "texto relevante tal cual, separado por |",
+ "ancho_mm": 205, "perfil_pct": 55, "construccion": "R", "llanta_pulgadas": 16,
+ "indice_carga": "91", "codigo_velocidad": "V", "dot": "3423", "marcas": ["M+S"],
+ "fabricante": "Michelin", "modelo": "Primacy 4",
+ "confianza": {"medida": "alta", "indice_carga": "alta", "codigo_velocidad": "alta", "dot": "media"},
+ "dudosos": ["dot"],
+ "dot_bbox": [ymin, xmin, ymax, xmax]}
+
+REGLAS
+- Campo no legible -> null. NUNCA inventes.
+- confianza: "alta" claro, "media" algún carácter dudoso, "baja" casi no se ve.
+- Confianza media o baja -> también en "dudosos".
+- Confusiones típicas: 8/B, 0/O/D, 1/I/7, 5/S, 2/Z, 6/G.
+- Rangos normales: ancho 125-355, perfil 25-85, llanta 12-24, semana 01-53.
+- dot_bbox: caja de TODO el código DOT (incluido el grupo de la fecha), coordenadas 0-1000.
+  Si ves la palabra DOT aunque no leas los dígitos, da igualmente la caja. Si no hay DOT, null."""
+
+PROMPT_DOT = """Estas imágenes son recortes ampliados de la MISMA zona del flanco de un neumático,
+con distintas rotaciones. Contienen el código DOT.
+Lee el código completo. La fecha son los 4 últimos dígitos (semana+año), normalmente en un óvalo aparte.
+Devuelve SOLO: {"dot_completo": "DOT 1A50F WX1R 2124", "dot": "2124", "confianza": "alta"}
+Si no se ve la fecha, "dot": null. NUNCA inventes."""
+
+
+def _cliente():
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+
+def _cargar(ruta):
+    img = Image.open(ruta).convert("RGB")
+    return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+
+
+def _jpg(img, lado_max=3072):
+    h, w = img.shape[:2]
+    escala = min(1.0, lado_max / max(h, w))
+    if escala < 1:
+        img = cv2.resize(img, None, fx=escala, fy=escala, interpolation=cv2.INTER_AREA)
+    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()
+
+
+def _clahe(img):
+    gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gris)
+
+
+def _pedir(cliente, imagenes, prompt):
+    partes = [types.Part.from_bytes(data=_jpg(i), mime_type="image/jpeg") for i in imagenes]
+    resp = cliente.models.generate_content(
+        model=MODELO,
+        contents=partes + ["Lee el neumático."],
+        config=types.GenerateContentConfig(
+            system_instruction=prompt,
+            response_mime_type="application/json",
+            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+            temperature=0,
+        ),
+    )
+    return json.loads(resp.text)
+
+
+def _recortes_dot(img, bbox, margen=0.4, ancho_min=1600):
+    h, w = img.shape[:2]
+    y0, x0, y1, x1 = [v / 1000 for v in bbox]
+    dy, dx = (y1 - y0) * margen, (x1 - x0) * margen
+    y0, y1 = max(0, y0 - dy), min(1, y1 + dy)
+    x0, x1 = max(0, x0 - dx), min(1, x1 + dx)
+    rec = img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+    if rec.size == 0:
+        return []
+    if max(rec.shape[:2]) < ancho_min:
+        f = ancho_min / max(rec.shape[:2])
+        rec = cv2.resize(rec, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+    rec = cv2.cvtColor(_clahe(rec), cv2.COLOR_GRAY2BGR)
+    rotaciones = [rec, cv2.rotate(rec, cv2.ROTATE_180)]
+    if rec.shape[0] > rec.shape[1]:
+        rotaciones += [cv2.rotate(rec, cv2.ROTATE_90_CLOCKWISE),
+                       cv2.rotate(rec, cv2.ROTATE_90_COUNTERCLOCKWISE)]
+    return rotaciones
+
+
+def _parsear_dot(codigo, hoy=None):
+    hoy = hoy or date.today()
+    if not codigo or not codigo.isdigit() or len(codigo) not in (3, 4):
+        return None, "dot ilegible"
+    if len(codigo) == 3:
+        return {"codigo": codigo, "semana": None, "anio": None, "antiguedad_anios": None}, \
+            "DOT de 3 dígitos: fabricado antes del año 2000"
+    semana, anio = int(codigo[:2]), 2000 + int(codigo[2:])
+    if not 1 <= semana <= 53 or anio > hoy.year:
+        return None, f"dot fuera de rango: {codigo}"
+    fabricado = date.fromisocalendar(anio, min(semana, 52), 1)
+    return {"codigo": codigo, "semana": semana, "anio": anio,
+            "antiguedad_anios": round((hoy - fabricado).days / 365.25, 1)}, None
+
+
+def analizar_n2(ruta_img, cliente=None):
+    cliente = cliente or _cliente()
+    errores = []
+    img = _cargar(ruta_img)
+
+    r = _pedir(cliente, [img, cv2.cvtColor(_clahe(img), cv2.COLOR_GRAY2BGR)], PROMPT_FLANCO)
+    confianza = r.get("confianza") or {}
+    dot_txt = r.get("dot")
+
+    if confianza.get("dot") != "alta" and r.get("dot_bbox"):
+        recortes = _recortes_dot(img, r["dot_bbox"])
+        if recortes and os.getenv("N2_DEBUG"):
+            Path("debug").mkdir(exist_ok=True)
+            for i, rec in enumerate(recortes):
+                cv2.imwrite(f"debug/{Path(ruta_img).stem}_dot_{i}.jpg", rec)
+        if recortes:
+            r2 =_pedir(cliente, recortes, PROMPT_DOT)
+            if r2.get("dot"):
+                if dot_txt and dot_txt == r2["dot"]:
+                    confianza["dot"] = "alta"
+                elif dot_txt:
+                    errores.append(f"dot: lecturas distintas ({dot_txt} / {r2['dot']}), revisar")
+                    confianza["dot"] = "baja"
+                else:
+                    confianza["dot"] = r2.get("confianza", "media")
+                dot_txt = r2["dot"]
+                r["texto_leido"] = f'{r.get("texto_leido", "")} | {r2.get("dot_completo", "")}'
+
+    dot, err = _parsear_dot(dot_txt)
+    if err:
+        errores.append(err)
+        if dot is None:
+            confianza["dot"] = "baja"
+
+    return {
+        "nivel": 2,
+        "id": Path(ruta_img).stem,
+        "ancho_mm": r.get("ancho_mm"),
+        "perfil_pct": r.get("perfil_pct"),
+        "construccion": r.get("construccion"),
+        "llanta_pulgadas": r.get("llanta_pulgadas"),
+        "indice_carga": r.get("indice_carga"),
+        "codigo_velocidad": r.get("codigo_velocidad"),
+        "dot": dot,
+        "marcas": r.get("marcas") or [],
+        "fabricante": r.get("fabricante"),
+        "modelo": r.get("modelo"),
+        "texto_leido": r.get("texto_leido"),
+        "confianza": confianza,
+        "errores": errores,
+    }
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Uso: python -m vision.n2_flanco foto1.jpg [foto2.heic ...]")
+        sys.exit(1)
+    cliente = _cliente()
+    for ruta in sys.argv[1:]:
+        print(json.dumps(analizar_n2(ruta, cliente), ensure_ascii=False, indent=2))
