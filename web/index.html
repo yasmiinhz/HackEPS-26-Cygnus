@@ -49,7 +49,7 @@
     <!-- 3 · Bandas -->
     <section id="screen-3" class="screen" hidden>
       <h1>Bandas</h1>
-      <p class="muted" id="protocolo-n3">De 1 a 3 fotos de la banda de cada neumático (interior, centro y exterior). Protocolo de foto: pendiente de P3.</p>
+      <p class="muted" id="protocolo-n3">Una foto por zona (interior, centro y exterior). Mete una moneda de 1 € <b>de canto</b> hasta el fondo de la ranura y haz la foto <b>de frente a la cara de la moneda</b>, a la altura de la banda, con buena luz y sin reflejos. La moneda debe ocupar al menos 1/5 del ancho de la foto.</p>
       <div id="bandas" class="cards"></div>
       <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
     </section>
@@ -127,7 +127,11 @@
   <template id="tpl-banda">
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin fotos</span></header>
-      <label class="btn small"><input type="file" accept="image/*" capture="environment" multiple hidden>Hacer fotos (1–3)</label>
+      <div class="zonas-foto">
+        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="interior" hidden>Interior</label>
+        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="centro" hidden>Centro</label>
+        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="exterior" hidden>Exterior</label>
+      </div>
       <div class="data" hidden>
         <div class="zones">
           <label class="field"><span>Interior (mm)</span><input name="interior" inputmode="decimal"></label>

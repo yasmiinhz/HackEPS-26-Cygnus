@@ -11,7 +11,7 @@ recepcionista puede corregir a mano. En cuanto alguien sube su nivel, se activa 
 Funciones que busca:
     vision.n2_flanco.analizar_n2(ruta_img) -> ResultadoN2
     vision.n3_dibujo.analizar_n3(rutas_img) -> ResultadoN3
-    core.n4_informe.generar_n4(neumaticos: list[NeumaticoInforme], matricula: str | None) -> InformeN4
+    core.n4_informe.generar_n4({"DI": {"flanco", "banda", ...}}, matricula) -> InformeN4 (+ guardar_informe)
     vision.n5_360.analizar_n5(ruta_video, tramos) -> FichaN5      (+ vision.n5_ficha.generar_ficha)
 
 Las inspecciones se guardan en memoria (se pierden al reiniciar el servidor) y los archivos
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import re
 import shutil
 import time
@@ -49,7 +50,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 DATOS = RAIZ / "datos_app"
 SUBIDAS = DATOS / "subidas"
 FICHAS = DATOS / "fichas"
-for carpeta in (SUBIDAS, FICHAS):
+INFORMES = DATOS / "informes"
+for carpeta in (SUBIDAS, FICHAS, INFORMES):
     carpeta.mkdir(parents=True, exist_ok=True)
 
 POSICIONES_VALIDAS = ("DI", "DD", "TI", "TD")
@@ -106,6 +108,13 @@ def _funcion(modulo: str, nombre: str) -> Optional[Callable]:
         return None
 
 
+def _como(modelo, resultado):
+    """Las funciones de los niveles pueden devolver un dict o el modelo: lo normalizamos al modelo."""
+    if isinstance(resultado, modelo):
+        return resultado
+    return modelo.model_validate(resultado)
+
+
 def _guardar(subida: UploadFile, carpeta: Path, nombre: str) -> Path:
     carpeta.mkdir(parents=True, exist_ok=True)
     extension = Path(subida.filename or "").suffix.lower() or ".bin"
@@ -155,7 +164,7 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            resultado = analizar_n2(str(ruta))
+            resultado = _como(ResultadoN2, analizar_n2(str(ruta)))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN2(id=f"flanco_{pos}", errores=[f"N2 falló: {type(e).__name__}: {e}"])
@@ -174,7 +183,7 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
         resultado = ResultadoN3(id=f"neum_{pos}", errores=["N3 aún no implementado: mide a mano con el profundímetro"])
     else:
         try:
-            resultado = analizar_n3(rutas)
+            resultado = _como(ResultadoN3, analizar_n3(rutas))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
@@ -259,10 +268,8 @@ def _neumaticos_para_informe(insp: Inspeccion) -> list[NeumaticoInforme]:
         prof = n.manual.get("profundidad_mm") or (n.n3.profundidad_mm.model_dump() if n.n3 else {})
         medidas = [v for v in prof.values() if v is not None]
         minima = min(medidas) if medidas else None
-        if "dot" in n.manual:
-            antiguedad = _antiguedad_desde_dot(n.manual["dot"])
-        else:
-            antiguedad = n.n2.dot.antiguedad_anios if n.n2 else None
+        dot = n.manual.get("dot") or (n.n2.dot if n.n2 else None)
+        antiguedad = _antiguedad_desde_dot(dot) if dot else None
         lista.append(NeumaticoInforme(
             posicion=pos,
             medida=n.manual.get("medida") or _medida_de(n.n2),
@@ -281,20 +288,68 @@ def _informe_basico(neumaticos: list[NeumaticoInforme], matricula: str) -> Infor
                      errores=["Informe básico: N4 aún no implementado"])
 
 
+def _entrada_n4(insp: Inspeccion) -> dict:
+    """Formato que espera core.n4_informe.generar_n4: {"DI": {"flanco", "banda", correcciones}, ...}."""
+    entrada = {}
+    for pos in POSICIONES_VALIDAS:
+        n = insp.neumaticos[pos]
+        flanco = n.n2.model_dump() if n.n2 else {}
+        if n.manual.get("dot"):
+            flanco["dot"] = n.manual["dot"]  # la corrección manual del DOT manda
+        datos = {"flanco": flanco or None, "banda": n.n3.model_dump() if n.n3 else None}
+        if n.manual.get("medida"):
+            datos["medida"] = n.manual["medida"]
+        if n.manual.get("profundidad_mm"):
+            datos["profundidad_mm"] = n.manual["profundidad_mm"]
+        if datos["flanco"] or datos["banda"] or len(datos) > 2:
+            entrada[pos] = datos
+    return entrada
+
+
+def _contexto_ficha(insp: Inspeccion, carpeta_informe: Path) -> dict:
+    """Ficha N5 + rutas de sus imágenes, relativas al HTML del informe (sirven en web y en el PDF)."""
+    if insp.ficha is None:
+        return {}
+    carpeta_ficha = FICHAS / insp.id
+    rel = os.path.relpath(carpeta_ficha, carpeta_informe)
+    imagenes = {}
+    for d in insp.ficha.danos:
+        general, zoom = carpeta_ficha / f"dano_{d.n}_general.jpg", carpeta_ficha / f"dano_{d.n}_zoom.jpg"
+        imagenes[d.n] = {"general": f"{rel}/{general.name}" if general.exists() else None,
+                         "zoom": f"{rel}/{zoom.name}" if zoom.exists() else None}
+    contexto = {"ficha": insp.ficha.model_dump(), "imagenes": imagenes}
+    if (carpeta_ficha / "portada.jpg").exists():
+        contexto["foto_vehiculo"] = f"{rel}/portada.jpg"
+    return contexto
+
+
 @app.get("/inspeccion/{id_inspeccion}/informe", response_model=InformeN4)
-def informe(id_inspeccion: str):
+def informe(id_inspeccion: str, pdf: bool = True):
     insp = _inspeccion(id_inspeccion)
-    neumaticos = _neumaticos_para_informe(insp)
     generar_n4 = _funcion("core.n4_informe", "generar_n4")
     if generar_n4 is None:
-        return _informe_basico(neumaticos, insp.matricula)
+        return _informe_basico(_neumaticos_para_informe(insp), insp.matricula)
     try:
-        return generar_n4(neumaticos, insp.matricula)
+        resultado = generar_n4(_entrada_n4(insp), insp.matricula)
+        informe_dict = resultado.model_dump() if hasattr(resultado, "model_dump") else dict(resultado)
     except Exception as e:
         traceback.print_exc()
-        inf = _informe_basico(neumaticos, insp.matricula)
+        inf = _informe_basico(_neumaticos_para_informe(insp), insp.matricula)
         inf.errores = [f"N4 falló: {type(e).__name__}: {e}"]
         return inf
+
+    # Informe para el cliente (HTML y, si Playwright está instalado, PDF) con la ficha del N5
+    guardar_informe = _funcion("core.n4_informe", "guardar_informe")
+    if guardar_informe is not None:
+        carpeta = INFORMES / id_inspeccion
+        contexto = _contexto_ficha(insp, carpeta)
+        try:
+            ruta = guardar_informe(informe_dict, carpeta, pdf=pdf, **contexto)
+        except Exception as e:  # sin Playwright/Chromium: nos quedamos con el HTML
+            print(f"[N4] PDF no disponible ({e}); se sirve el HTML", flush=True)
+            ruta = guardar_informe(informe_dict, carpeta, pdf=False, **contexto)
+        informe_dict["informe_url"] = f"/informes/{id_inspeccion}/{ruta.name}"
+    return informe_dict
 
 
 # ---------------------------------------------------------------------------
@@ -302,4 +357,5 @@ def informe(id_inspeccion: str):
 # ---------------------------------------------------------------------------
 
 app.mount("/fichas", StaticFiles(directory=FICHAS), name="fichas")
+app.mount("/informes", StaticFiles(directory=INFORMES), name="informes")
 app.mount("/", StaticFiles(directory=RAIZ / "web", html=True), name="web")
