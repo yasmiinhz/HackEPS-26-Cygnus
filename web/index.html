@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f2328">
+  <title>Rodi Vision</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-y">RODI</span> Vision</div>
+    <div class="topbar-right">
+      <span id="hdr-matricula" class="pill" hidden></span>
+      <span id="hdr-timer" class="pill timer" hidden>0:00</span>
+    </div>
+  </header>
+
+  <nav class="steps" id="steps">
+    <span data-step="1" class="active">Matrícula</span>
+    <span data-step="2">Flancos</span>
+    <span data-step="3">Bandas</span>
+    <span data-step="4">360°</span>
+    <span data-step="5">Informe</span>
+  </nav>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <!-- 1 · Matrícula -->
+    <section id="screen-1" class="screen">
+      <h1>Nueva inspección</h1>
+      <p class="muted">Introduce la matrícula para empezar. El cronómetro arranca ahora.</p>
+      <label class="field">
+        <span>Matrícula</span>
+        <input id="in-matricula" type="text" placeholder="1234 ABC" autocomplete="off" autocapitalize="characters">
+      </label>
+      <button id="btn-empezar" class="btn primary">Empezar</button>
+    </section>
+
+    <!-- 2 · Flancos -->
+    <section id="screen-2" class="screen" hidden>
+      <h1>Flancos</h1>
+      <p class="muted">Foto del lateral de cada neumático, con el texto de la medida y el DOT visibles. Si algo sale mal, corrígelo a mano.</p>
+      <div id="flancos" class="cards"></div>
+      <button class="btn primary" data-goto="3">Siguiente: bandas</button>
+    </section>
+
+    <!-- 3 · Bandas -->
+    <section id="screen-3" class="screen" hidden>
+      <h1>Bandas</h1>
+      <p class="muted" id="protocolo-n3">De 1 a 3 fotos de la banda de cada neumático (interior, centro y exterior). Protocolo de foto: pendiente de P3.</p>
+      <div id="bandas" class="cards"></div>
+      <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
+    </section>
+
+    <!-- 4 · Vídeo 360 -->
+    <section id="screen-4" class="screen" hidden>
+      <h1>Vuelta de 360°</h1>
+      <p class="muted">Sigue las indicaciones de la pantalla. Móvil en vertical, a la altura de la cintura y a 1,5–2 m del coche.</p>
+
+      <div id="rec-wrap" class="rec-wrap">
+        <video id="rec-video" playsinline muted autoplay></video>
+        <div class="rec-overlay">
+          <div class="rec-frame"></div>
+          <div class="rec-top">
+            <div id="rec-progress" class="rec-progress"></div>
+            <div id="rec-time" class="rec-time">0:00</div>
+          </div>
+          <div class="rec-bottom">
+            <svg id="rec-map" class="rec-map" viewBox="0 0 100 140" aria-hidden="true">
+              <rect x="32" y="25" width="36" height="90" rx="12" class="car"/>
+              <rect x="37" y="40" width="26" height="18" rx="4" class="car-glass"/>
+              <text x="50" y="18" text-anchor="middle" class="car-label">frontal</text>
+              <circle id="rec-dot" cx="50" cy="8" r="6" class="dot"/>
+            </svg>
+            <div id="rec-instr" class="rec-instr">Pulsa «Grabar» delante del coche</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="btn-cam" class="btn">Abrir cámara</button>
+        <button id="btn-rec" class="btn primary" disabled>Grabar</button>
+        <button id="btn-next" class="btn" disabled>Siguiente tramo</button>
+      </div>
+
+      <div id="rec-result" hidden>
+        <video id="rec-preview" playsinline controls></video>
+        <div class="row">
+          <button id="btn-repetir" class="btn">Repetir</button>
+          <button id="btn-enviar" class="btn primary">Analizar vídeo</button>
+        </div>
+      </div>
+
+      <label class="fallback">
+        <span class="muted">¿No funciona la cámara aquí? Sube o graba el vídeo con la cámara del móvil:</span>
+        <input id="in-video" type="file" accept="video/*" capture="environment">
+      </label>
+
+      <div id="danos" class="cards"></div>
+      <button class="btn primary" data-goto="5">Siguiente: informe</button>
+    </section>
+
+    <!-- 5 · Informe -->
+    <section id="screen-5" class="screen" hidden>
+      <h1>Informe</h1>
+      <div id="informe"></div>
+      <div class="row">
+        <button id="btn-nueva" class="btn">Nueva inspección</button>
+      </div>
+    </section>
+  </main>
+
+  <template id="tpl-flanco">
+    <article class="card">
+      <header class="card-h"><b class="pos"></b><span class="state muted">Sin foto</span></header>
+      <label class="btn small"><input type="file" accept="image/*" capture="environment" hidden>Hacer foto</label>
+      <div class="data" hidden>
+        <label class="field"><span>Medida</span><input name="medida" placeholder="205/55 R16 91V"></label>
+        <label class="field"><span>DOT (semana y año)</span><input name="dot" placeholder="3423" inputmode="numeric"></label>
+        <button class="btn small save">Guardar corrección</button>
+      </div>
+    </article>
+  </template>
+
+  <template id="tpl-banda">
+    <article class="card">
+      <header class="card-h"><b class="pos"></b><span class="state muted">Sin fotos</span></header>
+      <label class="btn small"><input type="file" accept="image/*" capture="environment" multiple hidden>Hacer fotos (1–3)</label>
+      <div class="data" hidden>
+        <div class="zones">
+          <label class="field"><span>Interior (mm)</span><input name="interior" inputmode="decimal"></label>
+          <label class="field"><span>Centro (mm)</span><input name="centro" inputmode="decimal"></label>
+          <label class="field"><span>Exterior (mm)</span><input name="exterior" inputmode="decimal"></label>
+        </div>
+        <div class="semaforo"></div>
+        <button class="btn small save">Guardar corrección</button>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

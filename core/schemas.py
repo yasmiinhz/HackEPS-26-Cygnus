@@ -89,7 +89,9 @@ def estado_semaforo(mm: Optional[float]) -> Optional[Estado]:
 
 
 def estado_desde_confianza(confianza: Confianza) -> EstadoDano:
-    """N5: alta -> Confirmado; media o baja -> Pendiente de verificar."""
+    """N5: alta -> Confirmado; media o baja -> Pendiente de verificar.
+    Además, FichaN5 confirma los daños del mismo grupo (mismo golpe) que uno confirmado.
+    Regla provisional: revisar cuando probemos con los vídeos."""
     return "Confirmado" if confianza == "alta" else "Pendiente de verificar"
 
 
@@ -253,6 +255,19 @@ class FichaN5(BaseModel):
     notas: list[str] = Field(default_factory=list)
     ficha_url: Optional[str] = None
     errores: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _confirmar_por_grupo(self) -> "FichaN5":
+        """Si un daño de un grupo está confirmado, todo el grupo pasa a Confirmado
+        (en el ejemplo de elisenda, la aleta con confianza media sale confirmada
+        porque es parte del mismo golpe)."""
+        grupos_confirmados = {
+            d.grupo for d in self.danos if d.grupo is not None and d.estado == "Confirmado"
+        }
+        for d in self.danos:
+            if d.grupo in grupos_confirmados:
+                d.estado = "Confirmado"
+        return self
 
 
 __all__ = [
