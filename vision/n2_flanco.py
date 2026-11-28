@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,10 @@ register_heif_opener()
 load_dotenv()
 
 MODELO = os.getenv("GEMINI_MODEL", "gemini-4-neon")
+UMBRAL_NITIDEZ = float(os.getenv("N2_UMBRAL_NITIDEZ", "40"))
+PENSAR_P1 = os.getenv("N2_PENSAR_P1", "low") or None
+PENSAR_P2 = os.getenv("N2_PENSAR_P2")
+LADO_P1 = int(os.getenv("N2_LADO_P1", "2048"))
 
 PROMPT_FLANCO = """Eres un experto en neumáticos que lee el texto en relieve del flanco a partir de fotos.
 Recibes 2 imágenes del MISMO neumático y mismo encuadre: la original y una versión en gris con el
@@ -77,19 +82,77 @@ def _clahe(img):
     return cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gris)
 
 
-def _pedir(cliente, imagenes, prompt):
-    partes = [types.Part.from_bytes(data=_jpg(i), mime_type="image/jpeg") for i in imagenes]
-    resp = cliente.models.generate_content(
-        model=MODELO,
-        contents=partes + ["Lee el neumático."],
-        config=types.GenerateContentConfig(
-            system_instruction=prompt,
-            response_mime_type="application/json",
-            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
-            temperature=0,
-        ),
-    )
-    return json.loads(resp.text)
+def _pedir(cliente, imagenes, prompt, intentos=3, pensar=None, lado_max=3072):
+    partes = [types.Part.from_bytes(data=_jpg(i, lado_max), mime_type="image/jpeg") for i in imagenes]
+    extra = {"thinking_config": types.ThinkingConfig(thinking_level=pensar)} if pensar else {}
+    for i in range(intentos):
+        try:
+            resp = cliente.models.generate_content(
+                model=MODELO,
+                contents=partes + ["Lee el neumático."],
+                config=types.GenerateContentConfig(
+                    system_instruction=prompt,
+                    response_mime_type="application/json",
+                    media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+                    temperature=0,
+                    **extra,
+                ),
+            )
+            r = json.loads(resp.text)
+            return r[0] if isinstance(r, list) else r
+        except Exception:
+            if i == intentos - 1:
+                raise
+            time.sleep(2 * (i + 1))
+
+
+def _nitidez(img):
+    gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    f = 1024 / max(gris.shape)
+    if f < 1:
+        gris = cv2.resize(gris, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    return cv2.Laplacian(gris, cv2.CV_64F).var()
+
+
+DEBUG = bool(os.getenv("N2_DEBUG"))
+
+
+def _log(msg):
+    if DEBUG:
+        print(msg, file=sys.stderr)
+
+
+RANGOS = {"ancho_mm": (125, 355), "perfil_pct": (25, 85), "llanta_pulgadas": (12, 24)}
+VELOCIDADES = set("LMNPQRSTUHVWYZ")
+
+
+def _validar(r, confianza, errores):
+    for campo, (lo, hi) in RANGOS.items():
+        v = r.get(campo)
+        if v is None:
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = None
+        if v is None or not lo <= v <= hi:
+            errores.append(f"{campo} fuera de rango: {r.get(campo)}")
+            r[campo] = None
+            confianza["medida"] = "baja"
+    ic = r.get("indice_carga")
+    if ic is not None:
+        partes = str(ic).replace(" ", "").split("/")
+        if not all(p.isdigit() and 50 <= int(p) <= 130 for p in partes):
+            errores.append(f"indice_carga fuera de rango: {ic}")
+            r["indice_carga"] = None
+            confianza["indice_carga"] = "baja"
+    cv = r.get("codigo_velocidad")
+    if cv is not None and str(cv).upper() not in VELOCIDADES:
+        errores.append(f"codigo_velocidad desconocido: {cv}")
+        r["codigo_velocidad"] = None
+        confianza["codigo_velocidad"] = "baja"
+    if r.get("construccion") and str(r["construccion"]).upper() not in ("R", "ZR", "D", "B"):
+        r["construccion"] = None
 
 
 def _recortes_dot(img, bbox, margen=0.4, ancho_min=1600):
@@ -105,11 +168,9 @@ def _recortes_dot(img, bbox, margen=0.4, ancho_min=1600):
         f = ancho_min / max(rec.shape[:2])
         rec = cv2.resize(rec, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
     rec = cv2.cvtColor(_clahe(rec), cv2.COLOR_GRAY2BGR)
-    rotaciones = [rec, cv2.rotate(rec, cv2.ROTATE_180)]
     if rec.shape[0] > rec.shape[1]:
-        rotaciones += [cv2.rotate(rec, cv2.ROTATE_90_CLOCKWISE),
-                       cv2.rotate(rec, cv2.ROTATE_90_COUNTERCLOCKWISE)]
-    return rotaciones
+        return [cv2.rotate(rec, cv2.ROTATE_90_CLOCKWISE), cv2.rotate(rec, cv2.ROTATE_90_COUNTERCLOCKWISE)]
+    return [rec, cv2.rotate(rec, cv2.ROTATE_180)]
 
 
 def _parsear_dot(codigo, hoy=None):
@@ -130,30 +191,34 @@ def _parsear_dot(codigo, hoy=None):
 def analizar_n2(ruta_img, cliente=None):
     cliente = cliente or _cliente()
     errores = []
+    t0 = time.time()
     img = _cargar(ruta_img)
+    if _nitidez(img) < UMBRAL_NITIDEZ:
+        errores.append("foto posiblemente movida o desenfocada, repetir")
 
-    r = _pedir(cliente, [img, cv2.cvtColor(_clahe(img), cv2.COLOR_GRAY2BGR)], PROMPT_FLANCO)
+    r = _pedir(cliente, [img, cv2.cvtColor(_clahe(img), cv2.COLOR_GRAY2BGR)], PROMPT_FLANCO,
+               pensar=PENSAR_P1, lado_max=LADO_P1)
     confianza = r.get("confianza") or {}
+    _validar(r, confianza, errores)
     dot_txt = r.get("dot")
 
-    if confianza.get("dot") != "alta" and r.get("dot_bbox"):
+    _log(f"pasada 1: {time.time() - t0:.1f}s")
+    if r.get("dot_bbox"):
+        t1 = time.time()
         recortes = _recortes_dot(img, r["dot_bbox"])
-        if recortes and os.getenv("N2_DEBUG"):
+        if recortes and DEBUG:
             Path("debug").mkdir(exist_ok=True)
             for i, rec in enumerate(recortes):
                 cv2.imwrite(f"debug/{Path(ruta_img).stem}_dot_{i}.jpg", rec)
         if recortes:
-            r2 =_pedir(cliente, recortes, PROMPT_DOT)
+            r2 = _pedir(cliente, recortes, PROMPT_DOT, pensar=PENSAR_P2)
+            _log(f"pasada 2 (dot): {time.time() - t1:.1f}s")
             if r2.get("dot"):
-                if dot_txt and dot_txt == r2["dot"]:
-                    confianza["dot"] = "alta"
-                elif dot_txt:
-                    errores.append(f"dot: lecturas distintas ({dot_txt} / {r2['dot']}), revisar")
-                    confianza["dot"] = "baja"
-                else:
-                    confianza["dot"] = r2.get("confianza", "media")
+                confianza["dot"] = "alta" if r2["dot"] == dot_txt else r2.get("confianza") or "media"
                 dot_txt = r2["dot"]
                 r["texto_leido"] = f'{r.get("texto_leido", "")} | {r2.get("dot_completo", "")}'
+            elif dot_txt:
+                confianza["dot"] = "baja"
 
     dot, err = _parsear_dot(dot_txt)
     if err:
@@ -186,4 +251,7 @@ if __name__ == "__main__":
         sys.exit(1)
     cliente = _cliente()
     for ruta in sys.argv[1:]:
+        t = time.time()
         print(json.dumps(analizar_n2(ruta, cliente), ensure_ascii=False, indent=2))
+        if os.getenv("N2_DEBUG"):
+            print(f"nitidez={_nitidez(_cargar(ruta)):.0f}  tiempo={time.time() - t:.1f}s", file=sys.stderr)
