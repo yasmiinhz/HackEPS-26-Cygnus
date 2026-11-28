@@ -1,0 +1,20 @@
+{
+  "nivel": 2,
+  "id": "IMG_7822",
+  "ancho_mm": 205,
+  "perfil_pct": 55,
+  "construccion": "R",
+  "construccion_texto": "radial",
+  "llanta_pulgadas": 16,
+  "indice_carga": 91,
+  "carga_max_kg": 615,
+  "codigo_velocidad": "V",
+  "velocidad_max_kmh": 240,
+  "dot": null,
+  "errores": [
+    "fecha DOT no visible: es el flanco interior (INSIDE), fotografiar el exterior",
+    "DOT no encontrado"
+  ],
+  "texto_leido": "NEXEN | N blue S | 205/55R16 91V | DOT 10A 8KFDFF | INSIDE | AO | 205/55R16",
+  "confianza": "baja"
+}

@@ -164,7 +164,8 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            resultado = _como(ResultadoN2, analizar_n2(str(ruta)))
+            from corregir import analizar_foto_n2
+            resultado = _como(ResultadoN2, analizar_foto_n2(ruta, f"flanco_{pos}"))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN2(id=f"flanco_{pos}", errores=[f"N2 falló: {type(e).__name__}: {e}"])
