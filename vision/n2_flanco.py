@@ -61,7 +61,9 @@ Si no se ve la fecha, "dot": null. NUNCA inventes."""
 
 
 def _cliente():
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    timeout_ms = int(float(os.getenv("N2_TIMEOUT_S", "90")) * 1000)
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                        http_options=types.HttpOptions(timeout=timeout_ms))
 
 
 def _cargar(ruta):
@@ -222,6 +224,8 @@ def analizar_n2(ruta_img, cliente=None):
 
     dot, err = _parsear_dot(dot_txt)
     if err:
+        if dot is None and "INSIDE" in (r.get("texto_leido") or "").upper():
+            err = "fecha DOT no visible: es el flanco interior (INSIDE), fotografiar el exterior"
         errores.append(err)
         if dot is None:
             confianza["dot"] = "baja"
