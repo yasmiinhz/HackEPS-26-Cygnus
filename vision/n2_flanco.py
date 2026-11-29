@@ -61,6 +61,57 @@ Devuelve SOLO: {"dot_completo": "DOT 1A50F WX1R 2124", "dot": "2124", "confianza
 Si no se ve la fecha, "dot": null. NUNCA inventes."""
 
 
+PROMPT_TIRAS = """Eres un experto en neumáticos que lee el texto en relieve del flanco.
+Recibes varias TIRAS del flanco de UN neumático, ya desenrolladas: el anillo se ha convertido en
+bandas rectas, así que el texto está horizontal y del derecho. Las tiras van en orden y se solapan
+un poco; un mismo texto puede salir en dos tiras seguidas. El texto es negro sobre goma negra.
+
+QUÉ BUSCAR
+- Medida: como 205/55 R16 91V. Puede llevar prefijo (P, LT), "ZR" o doble índice de carga (91/89).
+- DOT: "DOT" seguido de grupos de letras y números. La fecha son 4 dígitos (semana+año, 3423 = semana 34
+  de 2023), normalmente en un óvalo aparte al final. Si solo hay 3 dígitos, devuélvelos tal cual.
+- Marcas extra: M+S, 3PMSF, XL, Run Flat (RFT, ROF, SSR...).
+- Fabricante y modelo.
+
+Devuelve SOLO este JSON:
+{"texto_leido": "texto relevante tal cual, separado por |",
+ "ancho_mm": 205, "perfil_pct": 55, "construccion": "R", "llanta_pulgadas": 16,
+ "indice_carga": "91", "codigo_velocidad": "V", "dot": "3423", "marcas": ["M+S"],
+ "fabricante": "Michelin", "modelo": "Primacy 4",
+ "confianza": {"medida": "alta", "indice_carga": "alta", "codigo_velocidad": "alta", "dot": "media"},
+ "dudosos": ["dot"],
+ "dot_tira": 2}
+
+REGLAS
+- Campo no legible -> null. NUNCA inventes.
+- confianza: "alta" claro, "media" algún carácter dudoso, "baja" casi no se ve.
+- Confianza media o baja -> también en "dudosos".
+- Confusiones típicas: 8/B, 0/O/D, 1/I/7, 5/S, 2/Z, 6/G.
+- Rangos normales: ancho 125-355, perfil 25-85, llanta 12-24, semana 01-53.
+- dot_tira: índice (empezando en 0) de la tira donde está el código DOT con la fecha. Si no hay DOT, null."""
+
+R_LLANTA = float(os.getenv("N2_R_LLANTA", "0.6"))
+N_TIRAS = int(os.getenv("N2_N_TIRAS", "4"))
+
+
+def desenrollar(img, cx, cy, r, r_int=R_LLANTA):
+    """Convierte el anillo del flanco en una tira recta: radio exterior arriba, texto del derecho."""
+    largo = int(2 * np.pi * r)
+    polar = cv2.warpPolar(img, (int(r), largo), (cx, cy), r, cv2.WARP_POLAR_LINEAR)
+    return cv2.rotate(polar[:, int(r * r_int):], cv2.ROTATE_90_COUNTERCLOCKWISE)
+
+
+def _tiras(img, circulo, n=N_TIRAS, solape=0.2):
+    h, w = img.shape[:2]
+    cx, cy, r = circulo[0] * w, circulo[1] * h, circulo[2] * min(w, h)
+    tira = desenrollar(img, cx, cy, r)
+    tira = np.concatenate([tira, tira[:, : int(tira.shape[1] * solape / n)]], axis=1)
+    paso = tira.shape[1] // (n + solape)
+    ancho = int(paso * (1 + solape))
+    trozos = [tira[:, int(i * paso): int(i * paso) + ancho] for i in range(n)]
+    return [cv2.cvtColor(_clahe(t), cv2.COLOR_GRAY2BGR) for t in trozos]
+
+
 def _cliente():
     timeout_ms = int(float(os.getenv("N2_TIMEOUT_S", "90")) * 1000)
     return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
@@ -217,7 +268,9 @@ def formato_corto(r):
     return texto
 
 
-def analizar_n2(ruta_img, cliente=None):
+def analizar_n2(ruta_img, cliente=None, circulo=None):
+    """circulo=(cx, cy, r) en fracciones de la imagen: la rueda está encajada en ese círculo
+    (foto hecha con la guía de la app). Entonces se desenrolla el flanco antes de leerlo."""
     cliente = cliente or _cliente()
     errores = []
     t0 = time.time()
@@ -225,16 +278,30 @@ def analizar_n2(ruta_img, cliente=None):
     if _nitidez(img) < UMBRAL_NITIDEZ:
         errores.append("foto posiblemente movida o desenfocada, repetir")
 
-    r = _pedir(cliente, [img, cv2.cvtColor(_clahe(img), cv2.COLOR_GRAY2BGR)], PROMPT_FLANCO,
-               pensar=PENSAR_P1, lado_max=LADO_P1)
+    tiras = _tiras(img, circulo) if circulo else None
+    if tiras:
+        if DEBUG:
+            Path("debug").mkdir(exist_ok=True)
+            for i, t in enumerate(tiras):
+                cv2.imwrite(f"debug/{Path(ruta_img).stem}_tira_{i}.jpg", t)
+        r = _pedir(cliente, tiras, PROMPT_TIRAS, pensar=PENSAR_P1, lado_max=4096)
+    else:
+        r = _pedir(cliente, [img, cv2.cvtColor(_clahe(img), cv2.COLOR_GRAY2BGR)], PROMPT_FLANCO,
+                   pensar=PENSAR_P1, lado_max=LADO_P1)
     confianza = r.get("confianza") or {}
     _validar(r, confianza, errores)
     dot_txt = r.get("dot")
 
     _log(f"pasada 1: {time.time() - t0:.1f}s")
-    if r.get("dot_bbox"):
-        t1 = time.time()
+    recortes = None
+    if tiras and confianza.get("dot") != "alta" and isinstance(r.get("dot_tira"), int) \
+            and 0 <= r["dot_tira"] < len(tiras):
+        t = tiras[r["dot_tira"]]
+        recortes = [cv2.resize(t, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)]
+    elif not tiras and r.get("dot_bbox"):
         recortes = _recortes_dot(img, r["dot_bbox"])
+    if recortes is not None:
+        t1 = time.time()
         if recortes and DEBUG:
             Path("debug").mkdir(exist_ok=True)
             for i, rec in enumerate(recortes):
@@ -279,15 +346,17 @@ def analizar_n2(ruta_img, cliente=None):
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--corto"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     corto = "--corto" in sys.argv
+    circulo = next((tuple(map(float, a.split("=", 1)[1].split(","))) for a in sys.argv
+                    if a.startswith("--circulo=")), None)
     if not args:
-        print("Uso: python -m vision.n2_flanco [--corto] foto1.jpg [foto2.heic ...]")
+        print("Uso: python -m vision.n2_flanco [--corto] [--circulo=cx,cy,r] foto1.jpg [foto2.heic ...]")
         sys.exit(1)
     cliente = _cliente()
     for ruta in args:
         t = time.time()
-        r = analizar_n2(ruta, cliente)
+        r = analizar_n2(ruta, cliente, circulo=circulo)
         print(r["codigo_neumatico"] if corto else json.dumps(r, ensure_ascii=False, indent=2))
         if os.getenv("N2_DEBUG"):
             print(f"nitidez={_nitidez(_cargar(ruta)):.0f}  tiempo={time.time() - t:.1f}s", file=sys.stderr)

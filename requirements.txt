@@ -26,3 +26,4 @@ pywin32; sys_platform == "win32"   # enviar el informe por correo con Outlook
 
 # Tests
 pytest
+certifi

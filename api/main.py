@@ -166,7 +166,8 @@ def crear_inspeccion(datos: NuevaInspeccion):
 
 
 @app.post("/inspeccion/{id_inspeccion}/flanco/{pos}", response_model=ResultadoN2)
-def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
+def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...), guia: Optional[str] = Form(None)):
+    """guia="circulo": la foto viene recortada de la cámara con guía, con la rueda inscrita en ella."""
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     ruta = _guardar(foto, SUBIDAS / id_inspeccion, f"flanco_{pos}")
     analizar_n2 = _funcion("vision.n2_flanco", "analizar_n2")
@@ -174,7 +175,10 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            lectura = analizar_n2(str(ruta))
+            if guia == "circulo":
+                lectura = analizar_n2(str(ruta), circulo=(0.5, 0.5, 0.5))
+            else:
+                lectura = analizar_n2(str(ruta))
             # La lectura de N2 se revalida con el parser de N1: DOT como texto, carga doble,
             # una sola confianza... Si no está, se intenta tal cual.
             combinar = _funcion("corregir", "combinar_n2_n1")
@@ -212,6 +216,27 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
     insp.neumaticos[pos].n3 = resultado
     return resultado
+
+
+@app.delete("/inspeccion/{id_inspeccion}/flanco/{pos}")
+def borrar_flanco(id_inspeccion: str, pos: str):
+    """Descartar la foto del flanco: borra la lectura y las correcciones de medida y DOT."""
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    n = insp.neumaticos[pos]
+    n.n2 = None
+    n.manual.pop("medida", None)
+    n.manual.pop("dot", None)
+    return {"posicion": pos, "ok": True}
+
+
+@app.delete("/inspeccion/{id_inspeccion}/banda/{pos}")
+def borrar_banda(id_inspeccion: str, pos: str):
+    """Descartar las fotos de la banda: borra la medición y la corrección de profundidad."""
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    n = insp.neumaticos[pos]
+    n.n3 = None
+    n.manual.pop("profundidad_mm", None)
+    return {"posicion": pos, "ok": True}
 
 
 @app.put("/inspeccion/{id_inspeccion}/neumatico/{pos}")
