@@ -1,0 +1,20 @@
+{
+  "nivel": 2,
+  "id": "mala1",
+  "ancho_mm": 205,
+  "perfil_pct": 55,
+  "construccion": "R",
+  "construccion_texto": "radial",
+  "llanta_pulgadas": 16,
+  "indice_carga": 94,
+  "carga_max_kg": 670,
+  "codigo_velocidad": "W",
+  "velocidad_max_kmh": 270,
+  "dot": null,
+  "errores": [
+    "fecha DOT no visible: es el flanco interior (INSIDE), fotografiar el exterior",
+    "DOT no encontrado"
+  ],
+  "texto_leido": "GOODYEAR | EfficientGrip | 205/55R16 94W | EXTRA LOAD | INSIDE | MADE IN POLAND | DOT 1A50F W31R",
+  "confianza": "baja"
+}

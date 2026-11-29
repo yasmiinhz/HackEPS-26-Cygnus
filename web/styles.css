@@ -116,3 +116,6 @@ table.tabla { width: 100%; border-collapse: collapse; background: #fff; border-r
 .tabla th { font-size: 12px; color: var(--muted); text-transform: uppercase; }
 .recomendacion { margin-top: 12px; padding: 14px; border-radius: var(--radius); background: var(--dark); color: var(--yellow); font-weight: 700; }
 .tiempo { margin-top: 12px; font-size: 14px; color: var(--muted); }
+
+.zonas-foto { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.zonas-foto .btn.hecha { background: #e8f5ec; border-color: var(--correcto); }

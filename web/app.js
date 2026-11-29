@@ -81,7 +81,7 @@ async function mock(method, path, body) {
   if (tipo === 'flanco') return {
     nivel: 2, id: `flanco_${pos}`, ancho_mm: 205, perfil_pct: 55, construccion: 'R', construccion_texto: 'radial',
     llanta_pulgadas: 16, indice_carga: 91, carga_max_kg: 615, codigo_velocidad: 'V', velocidad_max_kmh: 240,
-    dot: { codigo: '3423', semana: 34, anio: 2023, antiguedad_anios: 3 }, marcas: ['M+S'],
+    dot: '3423',
     texto_leido: '205/55 R16 91V DOT 4B2X 3423', confianza: 'alta', errores: [],
   };
   if (tipo === 'banda') {
@@ -124,7 +124,9 @@ function chip(estado) {
 
 function medidaDe(n2) {
   if (!n2 || n2.ancho_mm == null) return '';
-  return `${n2.ancho_mm}/${n2.perfil_pct ?? '?'} ${n2.construccion ?? ''}${n2.llanta_pulgadas ?? '?'} ${n2.indice_carga ?? ''}${n2.codigo_velocidad ?? ''}`.trim();
+  const carga = n2.indice_carga != null && n2.indice_carga_2 != null
+    ? `${n2.indice_carga}/${n2.indice_carga_2}` : (n2.indice_carga ?? '');
+  return `${n2.ancho_mm}/${n2.perfil_pct ?? '?'} ${n2.construccion ?? ''}${n2.llanta_pulgadas ?? '?'} ${carga}${n2.codigo_velocidad ?? ''}`.trim();
 }
 
 function mmss(seg) {
@@ -200,7 +202,7 @@ function montarFlancos() {
         const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
         state.neumaticos[pos].n2 = n2;
         $('[name=medida]', card).value = medidaDe(n2);
-        $('[name=dot]', card).value = n2.dot?.codigo ?? '';
+        $('[name=dot]', card).value = typeof n2.dot === 'string' ? n2.dot : (n2.dot?.codigo ?? '');
         if (n2.errores?.length) setEstado(card, n2.errores[0], 'busy');
         else setEstado(card, `Leído (confianza ${n2.confianza ?? '?'})`, 'ok');
       } catch (e) {
@@ -233,12 +235,12 @@ function montarBandas() {
   POSICIONES.forEach(pos => {
     const card = $('#tpl-banda').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
-    const input = $('input[type=file]', card);
-    input.addEventListener('change', async () => {
-      const files = [...input.files].slice(0, 3);
-      if (!files.length) return;
-      setEstado(card, 'Midiendo…', 'busy');
-      const fd = new FormData(); files.forEach(f => fd.append('fotos', f));
+    const fotos = {};  // zona -> fichero
+    const medir = async () => {
+      const orden = ['interior', 'centro', 'exterior'].filter(z => fotos[z]);
+      if (!orden.length) return;
+      setEstado(card, `Midiendo (${orden.length}/3 fotos)…`, 'busy');
+      const fd = new FormData(); orden.forEach(z => fd.append('fotos', fotos[z], `${z}_${fotos[z].name}`));
       try {
         const n3 = await api('POST', `/inspeccion/${state.id}/banda/${pos}`, fd);
         state.neumaticos[pos].n3 = n3;
@@ -250,7 +252,15 @@ function montarBandas() {
       }
       $('.data', card).hidden = false;
       pintarSemaforo(card);
-    });
+    };
+    $$('input[type=file]', card).forEach(input => input.addEventListener('change', () => {
+      if (!input.files[0]) return;
+      fotos[input.dataset.zona] = input.files[0];
+      input.parentElement.classList.add('hecha');
+      // Se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido antes)
+      if (Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) medir();
+      else setEstado(card, `${Object.keys(fotos).length}/3 fotos`, 'busy');
+    }));
     $$('.zones input', card).forEach(i => i.addEventListener('input', () => pintarSemaforo(card)));
     $('.save', card).addEventListener('click', async () => {
       const num = z => { const v = parseFloat($(`[name=${z}]`, card).value.replace(',', '.')); return isNaN(v) ? null : v; };
@@ -391,7 +401,7 @@ function generarInformeLocal() {
     const vals = Object.values(prof).filter(v => v != null);
     const minima = vals.length ? Math.min(...vals) : null;
     return { posicion: pos, medida: n.manual?.medida || medidaDe(n.n2) || null,
-             antiguedad_anios: n.n2?.dot?.antiguedad_anios ?? null, minima_mm: minima, estado: estadoSemaforo(minima), avisos: [] };
+             antiguedad_anios: null, minima_mm: minima, estado: estadoSemaforo(minima), avisos: [] };
   });
   const malos = neumaticos.filter(n => n.estado === 'cambiar' || n.estado === 'ilegal').map(n => n.posicion);
   const ejes = [];

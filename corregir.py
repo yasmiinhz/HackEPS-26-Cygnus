@@ -11,6 +11,10 @@ Nivel 1 · la entrada puede ser:
   - un ``.csv`` con columnas ``id`` y ``texto``;
   - un ``.json`` con {"id": "texto", ...} o [{"id": ..., "texto": ...}, ...].
 
+Nivel 2 · la entrada puede ser una carpeta de fotos del flanco (.jpg, .png,
+.heic...) o una sola foto. Cada foto pasa por ``vision.n2_flanco`` (Gemini) y
+lo que lee se vuelve a validar con el parser del N1.
+
 La salida es directamente nuestro contrato de ``core/schemas.py`` (formato libre).
 
 Si un elemento falla, se escribe igualmente su JSON con los campos a null y el
@@ -28,7 +32,9 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional
 
 from core.n1_parser import analizar_n1
-from core.schemas import ResultadoN1
+from core.schemas import ResultadoN1, ResultadoN2
+
+EXTENSIONES_FOTO = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
 
 # ---------------------------------------------------------------------------
 # Entrada
@@ -63,6 +69,16 @@ def leer_entrada_n1(entrada: Path) -> Iterator[tuple[str, str]]:
         lineas = [l.strip() for l in _leer_texto(entrada).splitlines()]
         for i, linea in enumerate((l for l in lineas if l), start=1):
             yield f"linea_{i:03d}", linea
+
+
+def leer_entrada_n2(entrada: Path) -> Iterator[tuple[str, Path]]:
+    """Devuelve pares (id, ruta de la foto). El id es el nombre del fichero sin extensión."""
+    if entrada.is_dir():
+        for ruta in sorted(entrada.iterdir()):
+            if ruta.is_file() and ruta.suffix.lower() in EXTENSIONES_FOTO:
+                yield ruta.stem, ruta
+    else:
+        yield entrada.stem, entrada
 
 
 # ---------------------------------------------------------------------------
@@ -105,9 +121,77 @@ def _vacio_n1(id_: str, motivo: str) -> dict:
     return ResultadoN1(id=id_, errores=[motivo]).model_dump()
 
 
+# ---------------------------------------------------------------------------
+# Nivel 2: foto -> vision.n2_flanco -> core.n1_parser
+# ---------------------------------------------------------------------------
+
+_ORDEN_CONFIANZA = {"baja": 0, "media": 1, "alta": 2}
+
+
+def _num(x) -> str:
+    return str(int(x)) if isinstance(x, float) and x.is_integer() else str(x)
+
+
+def texto_desde_n2(r2: dict) -> str:
+    """Rehace el código del flanco ("205/55 R16 91V DOT 3423") con lo que leyó N2.
+
+    No usa ``formato_corto`` porque mete "?" en los huecos (y N1 tiraría toda la
+    medida) y deja el DOT suelto (N1 no reconoce un DOT de 3 cifras sin "DOT").
+    """
+    partes = []
+    if all(r2.get(k) is not None for k in ("ancho_mm", "perfil_pct", "llanta_pulgadas")):
+        partes.append(f'{_num(r2["ancho_mm"])}/{_num(r2["perfil_pct"])} '
+                      f'{r2.get("construccion") or "R"}{_num(r2["llanta_pulgadas"])}')
+        carga_vel = f'{r2.get("indice_carga") or ""}{r2.get("codigo_velocidad") or ""}'.replace(" ", "")
+        if carga_vel:
+            partes.append(carga_vel)
+    if r2.get("dot"):
+        partes.append(f'DOT {r2["dot"]["codigo"]}')
+    return " ".join(partes)
+
+
+def _confianza_global(confianza: dict) -> Optional[str]:
+    """El schema guarda una sola confianza: nos quedamos con la peor de los campos."""
+    valores = [c for c in (confianza or {}).values() if c in _ORDEN_CONFIANZA]
+    return min(valores, key=_ORDEN_CONFIANZA.get) if valores else None
+
+
+def combinar_n2_n1(r2: dict, id_: str) -> dict:
+    """Pasa la lectura de N2 por el parser de N1 y la devuelve como ResultadoN2."""
+    r1 = analizar_n1(texto_desde_n2(r2), id=id_)
+    errores = list(r2.get("errores") or [])
+    errores += [e for e in r1["errores"] if e not in errores]
+    datos = {k: v for k, v in r1.items() if k not in ("nivel", "errores")}
+    return ResultadoN2(
+        **datos,
+        texto_leido=r2.get("texto_leido"),
+        confianza=_confianza_global(r2.get("confianza")),
+        errores=errores,
+    ).model_dump()
+
+
+_cliente_n2 = None
+
+
+def analizar_foto_n2(ruta: Path, id: str) -> dict:
+    """Foto -> Gemini (N2) -> parser N1. El import es aquí para que el nivel 1 no necesite Gemini."""
+    global _cliente_n2
+    from vision.n2_flanco import _cliente, analizar_n2
+
+    if _cliente_n2 is None:
+        _cliente_n2 = _cliente()
+    return combinar_n2_n1(analizar_n2(str(ruta), _cliente_n2), id)
+
+
+def _vacio_n2(id_: str, motivo: str) -> dict:
+    return ResultadoN2(id=id_, errores=[motivo]).model_dump()
+
+
 def corregir(nivel: int, entrada: Path, salida: Path) -> tuple[int, int]:
     if nivel == 1:
         return procesar(leer_entrada_n1(entrada), analizar_n1, _vacio_n1, salida)
+    if nivel == 2:
+        return procesar(leer_entrada_n2(entrada), analizar_foto_n2, _vacio_n2, salida)
     raise NotImplementedError(f"El nivel {nivel} todavía no está conectado al script.")
 
 

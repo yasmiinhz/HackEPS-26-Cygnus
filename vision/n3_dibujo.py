@@ -70,7 +70,8 @@ UMBRAL_DESENFOQUE_MM_RECHAZO = 0.50
 # Moneda
 MIN_RADIO_MONEDA_PX = 40        # en la imagen de trabajo (~3,4 px/mm)
 MAX_RADIO_MONEDA_FRAC = 0.48    # radio máx. respecto al lado menor
-MIN_ARCO_VISIBLE_GRADOS = 165   # borde de la moneda visible (con 10 mm de dibujo se ven ~196°)
+MIN_ARCO_VISIBLE_GRADOS = 150   # borde de la moneda visible; por debajo se rechaza
+ARCO_CONFIANZA_BAJA_GRADOS = 165  # entre 150 y 165 se mide con confianza baja (dedos tapando el borde)
 MIN_CONTRASTE_MONEDA = 25.0     # gris moneda - gris goma
 MIN_PUNTUACION_MONEDA = 0.30
 RATIO_ELIPSE_MEDIA = 0.93       # eje menor / eje mayor: por debajo -> confianza media
@@ -262,6 +263,9 @@ def _candidatos(gris_u8):
 
 def _bordes_radiales(gris_f, cx, cy, r0, f_min, f_max, n_rayos=180):
     paso = 0.5
+    h, w = gris_f.shape[:2]
+    if not all(map(math.isfinite, (cx, cy, r0))) or r0 <= 0 or f_max * r0 > 2 * max(h, w):
+        return np.empty((0, 2)), np.empty(0), np.empty(0)
     radios = np.arange(f_min * r0, f_max * r0, paso, dtype=np.float32)
     ang = np.arange(n_rayos, dtype=np.float32) * (2 * math.pi / n_rayos)
     xs = (cx + np.cos(ang)[:, None] * radios[None, :]).astype(np.float32)
@@ -366,6 +370,11 @@ def _refinar(gris_f, cand, rng):
         if el is None or rms_el is None:
             break
         (ex, ey), (ew, eh), _a = el
+        # una elipse disparatada (ajuste sobre algo que no es la moneda) no se sigue
+        if not (0.5 * r < min(ew, eh) / 2 and max(ew, eh) / 2 < 1.6 * r
+                and math.hypot(ex - cx, ey - cy) < 0.3 * r):
+            el = None
+            break
         pts_el, _s, pend_el = _bordes_radiales(gris_f, ex, ey, (ew + eh) / 4, 0.8, 1.2)
         el, inl_el, rms_el = _ajustar_elipse(pts_el, ex, ey, (ew + eh) / 4, previa=el)
     if el is not None and rms_el is not None:
@@ -416,7 +425,10 @@ def _detectar_monedas(gris_u8, gris_f, rng):
     """Devuelve (monedas aceptadas, hay_ambiguedad)."""
     refinadas = []
     for cand in _candidatos(gris_u8):
-        m = _refinar(gris_f, cand, rng)
+        try:
+            m = _refinar(gris_f, cand, rng)
+        except (cv2.error, ValueError, ArithmeticError, np.linalg.LinAlgError):
+            continue  # un candidato raro no debe tumbar la foto
         if m is not None and m.contraste >= MIN_CONTRASTE_MONEDA:
             refinadas.append(m)
     refinadas.sort(key=lambda m: -m.puntuacion)
@@ -425,6 +437,7 @@ def _detectar_monedas(gris_u8, gris_f, rng):
         refinadas = [m for m in refinadas if m.puntuacion >= corte]
     unicas: list[Moneda] = []
     ambigua = False
+    corte_fuerte = max(MIN_PUNTUACION_MONEDA, 0.5 * refinadas[0].puntuacion) if refinadas else 0.0
     for m in refinadas:
         dup = False
         for u in unicas:
@@ -432,8 +445,14 @@ def _detectar_monedas(gris_u8, gris_f, rng):
             if dc < 0.5 * max(m.r, u.r):  # mismo objeto (o anillo interior concéntrico)
                 dup = True
                 break
-            if dc < (m.r + u.r) * 0.95 and m.puntuacion >= 0.6 * u.puntuacion:
-                ambigua = True  # dos círculos que se solapan con formas distintas
+            grande, peque = (u, m) if u.r >= m.r else (m, u)
+            if dc + peque.r <= 1.1 * grande.r:  # dentro de otra: relieve de la misma moneda
+                dup = True
+                break
+            if dc < (m.r + u.r) * 0.95:
+                # solo hay ambigüedad si las dos formas podrían ser la moneda
+                if min(m.puntuacion, u.puntuacion) >= corte_fuerte and m.puntuacion >= 0.6 * u.puntuacion:
+                    ambigua = True
                 dup = True
                 break
         if not dup:
@@ -504,11 +523,14 @@ def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DI
                          "de frente, perpendicular a la cara de la moneda.")
     if m.arco_grados < MIN_ARCO_VISIBLE_GRADOS:
         raise _ErrorFoto(f"{etiqueta}: no se ve bien el borde de la moneda. Repite la foto de frente, "
-                         "con la moneda de canto y sin sombras ni reflejos fuertes.")
+                         "sujetando la moneda por arriba (que los dedos no tapen el borde) y sin "
+                         "sombras ni reflejos fuertes.")
     sig_mm = m.sigma_borde_px / px_mm
     if sig_mm > UMBRAL_DESENFOQUE_MM_RECHAZO:
         raise _ErrorFoto(f"{etiqueta}: la foto está borrosa. Repítela con el móvil quieto y "
                          "enfocando la moneda (toca la pantalla sobre la moneda).")
+    if m.arco_grados < ARCO_CONFIANZA_BAJA_GRADOS:
+        med.bajar("baja", f"{etiqueta}: se ve poco borde de la moneda (los dedos lo tapan).")
     if sig_mm > UMBRAL_DESENFOQUE_MM_MEDIA:
         med.bajar("media", f"{etiqueta}: la foto está algo desenfocada.")
     if m.ratio_elipse < RATIO_ELIPSE_MEDIA:
@@ -635,12 +657,30 @@ def _calibrar(mm: float) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _cargar_pil(ruta) -> Optional[np.ndarray]:
+    """HEIC/HEIF (iPhone) y demás formatos que OpenCV no lee, vía Pillow."""
+    try:
+        from PIL import Image, ImageOps
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+        except ImportError:
+            pass
+        with Image.open(str(ruta)) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")  # misma orientación que imdecode
+            return cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
+    except Exception:
+        return None
+
+
 def _cargar(ruta) -> Optional[np.ndarray]:
     try:
         datos = np.fromfile(str(ruta), dtype=np.uint8)  # admite rutas con acentos
         img = cv2.imdecode(datos, cv2.IMREAD_COLOR) if datos.size else None
     except (OSError, ValueError):
         return None
+    if img is None and datos.size:
+        img = _cargar_pil(ruta)
     return img
 
 
@@ -666,7 +706,7 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
     img = _cargar(ruta)
     if img is None:
         return [], (f"{etiqueta}: no se puede abrir el archivo ({Path(str(ruta)).name}). "
-                    "Usa una foto JPG o PNG.")
+                    "Usa una foto JPG, PNG o HEIC.")
     h, w = img.shape[:2]
     esc = LADO_TRABAJO_PX / max(h, w)
     if esc < 1:
@@ -781,6 +821,14 @@ def analizar_n3(
         ).model_dump(mode="json")
 
 
+def _medir_foto_segura(ruta, etiqueta, **kw):
+    try:
+        return medir_foto(ruta, etiqueta, **kw)
+    except Exception as e:  # solo se pierde esta foto, no el neumático
+        return [], (f"{etiqueta}: error interno al analizar la foto ({type(e).__name__}). Repítela; "
+                    "si vuelve a pasar, mide esta zona con el profundímetro.")
+
+
 def _asignar_una_foto(n_monedas: int, zonas_usuario, errores: list) -> list:
     if zonas_usuario is not None:
         if len(zonas_usuario) == n_monedas:
@@ -818,7 +866,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario, moneda: str = MONEDA
 
     asign: list[str] = []
     if len(rutas) == 1:
-        medidas, err = medir_foto(rutas[0], "Foto 1", max_monedas=MAX_MONEDAS_POR_FOTO, moneda=moneda)
+        medidas, err = _medir_foto_segura(rutas[0], "Foto 1", max_monedas=MAX_MONEDAS_POR_FOTO, moneda=moneda)
         if err:
             errores.append(err)
         else:
@@ -837,7 +885,7 @@ def _analizar(rutas: list, id_elemento: str, zonas_usuario, moneda: str = MONEDA
                                "se usa el orden estándar.")
             asign = list(_ZONAS_POR_N_FOTOS[len(rutas)])
         for i, (ruta, z) in enumerate(zip(rutas, asign), start=1):
-            medidas, err = medir_foto(ruta, f"Foto {i} ({z})", max_monedas=1, moneda=moneda)
+            medidas, err = _medir_foto_segura(ruta, f"Foto {i} ({z})", max_monedas=1, moneda=moneda)
             if err:
                 errores.append(err)
             else:
@@ -926,7 +974,10 @@ def main(argv=None) -> int:
     if a.depurar:
         Path(a.depurar).mkdir(parents=True, exist_ok=True)
         for f in a.fotos:
-            dibujar_depuracion(f, Path(a.depurar) / (Path(f).stem + "_n3.jpg"), moneda=a.moneda)
+            try:
+                dibujar_depuracion(f, Path(a.depurar) / (Path(f).stem + "_n3.jpg"), moneda=a.moneda)
+            except Exception as e:
+                print(f"No se pudo dibujar {f}: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
 
 

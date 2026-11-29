@@ -253,4 +253,19 @@ def test_error_interno_se_convierte_en_errores(monkeypatch):
     r = analizar_n3(["x.jpg"], id_elemento="neum_TD")
     _comprobar_contrato(r)
     assert r["id"] == "neum_TD"
-    assert "Error interno" in r["errores"][0]
+    assert "error interno" in r["errores"][0].lower()
+
+
+def test_una_foto_que_revienta_no_tumba_las_demas(monkeypatch):
+    llamadas = iter([([Medida(mm=5.2)], None), RuntimeError("fallo"), ([Medida(mm=4.4)], None)])
+
+    def medir(*a, **k):
+        r = next(llamadas)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setattr(n3_dibujo, "medir_foto", medir)
+    r = analizar_n3(["i.jpg", "c.jpg", "e.jpg"])
+    _comprobar_contrato(r)
+    assert r["profundidad_mm"] == {"interior": 5.2, "centro": None, "exterior": 4.4}
+    assert "Foto 2 (centro)" in r["errores"][0]

@@ -90,7 +90,7 @@ class TestCorregirN1(unittest.TestCase):
     def test_errores_de_uso(self):
         self.assertEqual(corregir.main(["--nivel", "1", "--entrada", str(self.tmp / "no_existe"),
                                         "--salida", str(self.salida)]), 1)
-        self.assertEqual(corregir.main(["--nivel", "2", "--entrada", str(self.tmp),
+        self.assertEqual(corregir.main(["--nivel", "3", "--entrada", str(self.tmp),
                                         "--salida", str(self.salida)]), 2)
 
 

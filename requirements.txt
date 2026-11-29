@@ -1,32 +1,27 @@
-
-# Backend (api/main.py)
-# Contratos de datos (core/schemas.py)
-# IA: Gemini (N2, N5)
-# Informes (N4, N5)
-# Instalar: pip install -r requirements.txt
-# Nota: el N5 necesita ffmpeg instalado en el sistema
 # Rodi Vision - dependencias de Python
-# Visión (N3, N5)
-fastapi
-google-genai
-jinja2
-numpy
-opencv-python
-opencv-python-headless
-pillow
-pillow-heif
-pydantic
+# Instalar:  pip install -r requirements.txt
+# Después, para el PDF del informe (N4):  playwright install chromium
+# El N5 necesita ffmpeg en el sistema (macOS: brew install ffmpeg)
+
+# Contratos de datos y backend
 pydantic>=2
-python-dotenv
-python-dotenv           # leer GEMINI_API_KEY desde .env
-python-multipart        # subida de fotos y vídeos
+fastapi
 uvicorn[standard]
+python-multipart        # subida de fotos y vídeos
+
+# IA: Gemini (N2, N5)
+google-genai
+python-dotenv           # leer GEMINI_API_KEY desde .env
+
+# Visión (N2, N3, N5) — solo una versión de OpenCV: tener las dos instaladas da errores
+opencv-python-headless
+numpy
+pillow
+pillow-heif             # fotos HEIC del iPhone
+
+# Informes (N4, N5)
+jinja2
+playwright              # HTML -> PDF
 
 # Tests
 pytest
-
-# Informes (N4, N5)
-jinja2
-playwright              # HTML -> PDF. Tras instalar: playwright install chromium
-
-# Nota: el N5 necesita ffmpeg instalado en el sistema
