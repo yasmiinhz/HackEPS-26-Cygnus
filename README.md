@@ -57,7 +57,16 @@ cópialos a mano en la raíz del proyecto.
 ```bash
 GEMINI_API_KEY=tu_clave
 GEMINI_MODEL=gemini-4-neon
+
+# Envío del informe por correo (SMTP; funciona en cualquier sistema)
+SMTP_HOST=smtp.gmail.com          # Brevo: smtp-relay.brevo.com
+SMTP_PORT=465                     # 465 = SSL; 587 = STARTTLS (Brevo)
+SMTP_USER=cuenta@gmail.com
+SMTP_PASSWORD=xxxx xxxx xxxx xxxx # Gmail: contraseña de aplicación, no la normal
+SMTP_FROM=cuenta@gmail.com        # opcional; en Brevo, el remitente verificado
 ```
+
+Sin `SMTP_USER`, el correo se envía con Outlook de escritorio (solo en Windows, con `pywin32`).
 
 La clave solo hace falta en el ordenador que ejecuta el backend; el resto del equipo usa la app.
 

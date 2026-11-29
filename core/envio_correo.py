@@ -1,36 +1,58 @@
-"""Envío del informe al cliente por correo usando Outlook (win32com, solo Windows).
+"""Envío del informe al cliente por correo: SMTP (cualquier sistema) u Outlook (solo Windows).
 
-Necesita Outlook clásico de escritorio con una cuenta configurada, y pywin32:
-    pip install pywin32
+Se elige solo:
+  * **SMTP** (``smtplib``, sin dependencias) si ``SMTP_USER`` está en el entorno o el ``.env``.
+    Funciona en Windows, macOS, Linux o un servidor. Variables:
 
-No hace falta tener Outlook abierto: si está cerrado se arranca en segundo plano y se
-mantiene vivo hasta que el correo sale de la Bandeja de salida (o se agota la espera).
+        SMTP_HOST=smtp.gmail.com          # Brevo: smtp-relay.brevo.com
+        SMTP_PORT=465                     # 465 = SSL directo; 587 = STARTTLS
+        SMTP_USER=cuenta@gmail.com        # usuario de login SMTP
+        SMTP_PASSWORD=xxxx xxxx xxxx xxxx # Gmail: contraseña de aplicación
+        SMTP_FROM=cuenta@gmail.com        # opcional: remitente (por defecto SMTP_USER)
+        SMTP_FROM_NOMBRE=Rodi             # opcional: nombre visible del remitente
+
+  * **Outlook** (win32com) si no hay ``SMTP_USER``: necesita Outlook clásico de escritorio con
+    una cuenta configurada y ``pip install pywin32``. No hace falta tenerlo abierto: si está
+    cerrado se arranca en segundo plano hasta que el correo sale de la Bandeja de salida.
 
 El informe HTML se convierte a PDF (``core.n4_informe.html_a_pdf``) y se adjunta.
 
 Estados que devuelve ``enviar_informe``:
-    "enviado"   el correo ha salido de la Bandeja de salida (está en Elementos enviados)
-    "en_cola"   sigue en la Bandeja de salida al acabar la espera (Outlook sin conexión,
-                servidor lento...): saldrá cuando Outlook sincronice
-    "borrador"  con ``mostrar=True``: se abre en Outlook y no se envía
+    "enviado"   el servidor SMTP lo ha aceptado / ha salido de la Bandeja de salida de Outlook
+    "en_cola"   (solo Outlook) sigue en la Bandeja de salida al acabar la espera (sin
+                conexión, servidor lento...): saldrá cuando Outlook sincronice
+    "borrador"  con ``mostrar=True``: Outlook abre el borrador; con SMTP se guarda un .eml
+                junto al PDF. En ambos casos no se envía
 
 Uso desde consola:
     python -m core.envio_correo datos_app/informes/<id>/6494MGP.html cliente@correo.com
-    python -m core.envio_correo informe.pdf cliente@correo.com --mostrar   # abre el borrador
+    python -m core.envio_correo informe.pdf cliente@correo.com --mostrar   # borrador, no envía
 """
 
 from __future__ import annotations
 
 import argparse
 import html
+import os
+import smtplib
+import ssl
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
 from pathlib import Path
 from typing import Optional
 
 from core.schemas import UMBRAL_ILEGAL_MM
+
+try:  # el .env de la raíz, también al usarlo desde consola
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
 
 OL_MAIL_ITEM = 0        # olMailItem
 OL_FOLDER_OUTBOX = 4    # olFolderOutbox
@@ -143,6 +165,77 @@ def _cuerpo_html(matricula: Optional[str], recomendacion: Optional[str],
 
 
 # ---------------------------------------------------------------------------
+# SMTP
+# ---------------------------------------------------------------------------
+
+
+def _config_smtp() -> Optional[dict]:
+    """Configuración SMTP del entorno, o ``None`` si no hay ``SMTP_USER`` (se usará Outlook)."""
+    usuario = os.getenv("SMTP_USER", "").strip()
+    if not usuario:
+        return None
+    clave = os.getenv("SMTP_PASSWORD", "")
+    if not clave:
+        raise RuntimeError("Falta SMTP_PASSWORD en el .env")
+    return {
+        "host": os.getenv("SMTP_HOST", "smtp.gmail.com").strip(),
+        "puerto": int(os.getenv("SMTP_PORT", "465")),
+        "usuario": usuario,
+        "clave": clave,
+        "remitente": os.getenv("SMTP_FROM", "").strip() or usuario,
+        "nombre": os.getenv("SMTP_FROM_NOMBRE", "Rodi").strip(),
+    }
+
+
+def _texto_plano(matricula: Optional[str]) -> str:
+    """Versión sin formato del correo, para clientes que no muestran HTML."""
+    vehiculo = f"su vehículo con matrícula {matricula}" if matricula else "su vehículo"
+    return ("Estimado/a cliente:\n\n"
+            "Le agradecemos que haya confiado en Rodi. Le remitimos adjunto en PDF el informe "
+            f"de la inspección de {vehiculo}.\n\n"
+            "Si desea pedir cita o tiene cualquier consulta, puede responder a este correo.\n\n"
+            "Atentamente,\nEquipo de Rodi\n")
+
+
+def _enviar_smtp(cfg: dict, destinatario: str, asunto: str, cuerpo_html: str,
+                 matricula: Optional[str], pdf: Path, mostrar: bool, t0: float) -> ResultadoEnvio:
+    msg = EmailMessage()
+    msg["From"] = formataddr((cfg["nombre"], cfg["remitente"])) if cfg["nombre"] else cfg["remitente"]
+    msg["To"] = destinatario
+    msg["Subject"] = asunto
+    msg["Message-ID"] = make_msgid(domain=cfg["remitente"].rsplit("@", 1)[-1])
+    msg.set_content(_texto_plano(matricula))
+    msg.add_alternative(cuerpo_html, subtype="html")
+    msg.add_attachment(pdf.read_bytes(), maintype="application", subtype="pdf", filename=pdf.name)
+
+    if mostrar:  # SMTP no tiene borradores: se guarda el correo para abrirlo con cualquier cliente
+        eml = pdf.with_suffix(".eml")
+        eml.write_bytes(bytes(msg))
+        return ResultadoEnvio("borrador", pdf, cfg["remitente"], time.monotonic() - t0,
+                              f"Correo guardado sin enviar en {eml.name}")
+
+    contexto = ssl.create_default_context()
+    try:
+        if cfg["puerto"] == 465:
+            servidor = smtplib.SMTP_SSL(cfg["host"], cfg["puerto"], timeout=30, context=contexto)
+        else:
+            servidor = smtplib.SMTP(cfg["host"], cfg["puerto"], timeout=30)
+        with servidor:
+            if cfg["puerto"] != 465:
+                servidor.starttls(context=contexto)
+            servidor.login(cfg["usuario"], cfg["clave"])
+            rechazados = servidor.send_message(msg)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise RuntimeError("El servidor SMTP ha rechazado el usuario o la contraseña "
+                           "(en Gmail hace falta una contraseña de aplicación)") from exc
+    except (OSError, smtplib.SMTPException) as exc:
+        raise RuntimeError(f"No se pudo enviar por SMTP ({cfg['host']}:{cfg['puerto']}): {exc}") from exc
+    if rechazados:
+        raise RuntimeError(f"El servidor ha rechazado el destinatario: {', '.join(rechazados)}")
+    return ResultadoEnvio("enviado", pdf, cfg["remitente"], time.monotonic() - t0)
+
+
+# ---------------------------------------------------------------------------
 # Outlook
 # ---------------------------------------------------------------------------
 
@@ -213,20 +306,32 @@ def _esperar_salida(outlook, sesion, asunto: str, destinatario: str, desde: date
 def enviar_informe(destinatario: str, ruta_informe: str | Path, matricula: Optional[str] = None,
                    recomendacion: Optional[str] = None, desperfectos: Optional[int] = None,
                    asunto: Optional[str] = None, mostrar: bool = False, espera_s: float = ESPERA_ENVIO_S) -> ResultadoEnvio:
-    """Manda el informe en PDF por Outlook y espera a que salga de verdad.
+    """Manda el informe en PDF por SMTP (si hay ``SMTP_USER``) o, si no, por Outlook.
 
     ``desperfectos``: nº de daños de carrocería (N5); ``None`` si no se hizo la vuelta 360.
-    Con ``mostrar=True`` abre el borrador sin enviarlo.
+    Con ``mostrar=True`` prepara el borrador sin enviarlo.
     """
-    try:
-        import pythoncom
-    except ImportError as exc:
-        raise RuntimeError("Para enviar por correo instala pywin32: pip install pywin32 "
-                           "(solo Windows, con Outlook de escritorio)") from exc
+    cfg = _config_smtp()
+    if cfg is None:
+        try:
+            import pythoncom  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError("Envío por correo sin configurar: pon SMTP_USER y SMTP_PASSWORD en "
+                               "el .env, o instala pywin32 (solo Windows, con Outlook de escritorio)") from exc
 
     pdf = asegurar_pdf(ruta_informe)
     asunto = asunto or f"Rodi · Informe de inspección del vehículo{' – ' + matricula if matricula else ''}"
+    cuerpo = _cuerpo_html(matricula, recomendacion, desperfectos)
     t0 = time.monotonic()
+    if cfg is not None:
+        return _enviar_smtp(cfg, destinatario, asunto, cuerpo, matricula, pdf, mostrar, t0)
+    return _enviar_outlook(destinatario, asunto, cuerpo, pdf, mostrar, espera_s, t0)
+
+
+def _enviar_outlook(destinatario: str, asunto: str, cuerpo_html: str, pdf: Path, mostrar: bool,
+                    espera_s: float, t0: float) -> ResultadoEnvio:
+    """Envía por Outlook y espera a que el correo salga de verdad de la Bandeja de salida."""
+    import pythoncom
 
     with _CANDADO:
         # FastAPI ejecuta los endpoints síncronos en hilos: cada hilo debe iniciar COM
@@ -240,7 +345,7 @@ def enviar_informe(destinatario: str, ruta_informe: str | Path, matricula: Optio
             correo = outlook.CreateItem(OL_MAIL_ITEM)
             correo.To = destinatario
             correo.Subject = asunto
-            correo.HTMLBody = _cuerpo_html(matricula, recomendacion, desperfectos)
+            correo.HTMLBody = cuerpo_html
             correo.Attachments.Add(str(pdf))
 
             if mostrar:
@@ -269,18 +374,18 @@ def enviar_informe(destinatario: str, ruta_informe: str | Path, matricula: Optio
 
 
 def _main() -> None:
-    p = argparse.ArgumentParser(description="Envía el informe (HTML o PDF) por Outlook.")
+    p = argparse.ArgumentParser(description="Envía el informe (HTML o PDF) por SMTP u Outlook.")
     p.add_argument("informe", help="ruta al .html o .pdf del informe")
     p.add_argument("destinatario", help="correo del cliente")
     p.add_argument("--matricula")
     p.add_argument("--desperfectos", type=int, help="nº de daños de carrocería (si se hizo la vuelta 360)")
-    p.add_argument("--mostrar", action="store_true", help="abrir el borrador en Outlook en vez de enviarlo")
+    p.add_argument("--mostrar", action="store_true", help="preparar el borrador (Outlook) o guardar un .eml (SMTP) sin enviarlo")
     p.add_argument("--espera", type=float, default=ESPERA_ENVIO_S,
                    help="segundos máximos esperando a que el correo salga")
     args = p.parse_args()
     r = enviar_informe(args.destinatario, args.informe, matricula=args.matricula,
                        desperfectos=args.desperfectos, mostrar=args.mostrar, espera_s=args.espera)
-    print(f"Estado: {r.estado} · adjunto {r.adjunto.name} · enviado a {r.remitente or '?'} · {r.segundos:.1f} s")
+    print(f"Estado: {r.estado} · adjunto {r.adjunto.name} · desde {r.remitente or '?'} · {r.segundos:.1f} s")
     if r.aviso:
         print(f"Aviso: {r.aviso}")
 
