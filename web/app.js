@@ -241,7 +241,6 @@ function ir(n) {
     const sig = POSICIONES.map(p => ({ pos: p, zona: ZONAS.find(z => !FOTOS_BANDA[p]?.[z]) })).find(x => x.zona);
     reproducirCola(sig ? [...GUIA_VOZ.bandasEntrada, AUDIO_RUEDA[sig.pos], AUDIO_ZONA[sig.zona]] : GUIA_VOZ.bandasEntrada);
   }
-  if (n === 5) cargarInforme();
   if (n === 5) pintarChecklist();
   window.scrollTo(0, 0);
 }
@@ -290,24 +289,27 @@ $('#btn-empezar').addEventListener('click', async () => {
 $('#in-matricula').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); $('#btn-empezar').click(); }
 });
+
 /* ---------------- 2 · Cámara con plantilla circular (flancos) ---------------- */
 // Misma cámara en la página que la vuelta 360, con un círculo para encajar la rueda.
 // El vídeo se analiza en directo: se busca el borde llanta (clara) / goma (negra) en 64
-// direcciones y se le ajusta un círculo. Solo se deja hacer la foto si ese círculo está
+// direcciones y se le ajusta un círculo. Se marca en verde cuando ese círculo está
 // centrado, tiene el tamaño de la guía y es redondo (de lado se vería ovalado).
 // La foto se recorta al cuadrado del círculo para que el N2 solo vea el neumático.
-// ?libre en la URL desactiva el bloqueo (llantas negras, pruebas).
+// La plantilla es una guía: la foto se puede hacer siempre. Con ?bloquear en la URL solo se deja
+// disparar cuando la rueda está bien colocada.
 
 const RATIO_LLANTA = 0.62;       // llanta / neumático en la guía (16" en un 205/55 R16 ≈ 0,64)
 const LLANTA_MIN = 0.50, LLANTA_MAX = 0.80;  // tamaños de llanta aceptados (relativos al círculo)
 const MAX_DESCENTRADO = 0.08;    // centro de la llanta respecto al de la guía
 const MAX_OVALADO = 0.03;        // error del ajuste a círculo / radio: más = foto de lado
 const MARGEN_RECORTE = 1.12;     // un poco de margen alrededor del círculo
+const CIRCULO_N2 = `circulo:${(0.5 / MARGEN_RECORTE).toFixed(3)}`;  // radio de la rueda en la foto recortada
 const MAX_INCLINACION = 8;       // grados: eje de la cámara casi horizontal
 const ANALISIS = 160;            // lado (px) de la imagen que se analiza
 const RAYOS = 64;
 const FOTOGRAMAS_OK = 4;         // fotogramas seguidos bien colocada antes de dejar disparar
-const BLOQUEO = !params.has('libre');
+const BLOQUEO = params.has('bloquear');
 
 const RATIO_MONEDA = 0.2;        // bandas: radio del círculo de la moneda / ancho de pantalla (N3 pide ≥ 1/5 del ancho)
 const BORDE_BANDA = 0.45;        // bandas: la goma tapa la moneda a 0,45 radios bajo su centro (≈ 6 mm de dibujo)
@@ -639,104 +641,40 @@ function crearSlot(slot, onCambio, hacerFoto, trasFoto) {
 
 /* ---------------- 2 · Flancos (N2) ---------------- */
 
-function resetEstado(card, texto) {
-  const st = $('.state', card);
-  st.textContent = texto;
-  st.className = 'state muted';
-}
-
-/* Cámara con guía: el recepcionista encaja la rueda en el círculo y se envía solo ese recorte */
-
-const cam = { stream: null, resolver: null };
-
-async function fotoConGuia(texto) {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    alert('Este navegador no permite abrir la cámara desde la página. Usa «Subir foto».');
-    return null;
-  }
-  try {
-    cam.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false,
-    });
-  } catch (e) {
-    alert('No se pudo abrir la cámara (¿HTTPS y permisos?): ' + e.message);
-    return null;
-  }
-  const v = $('#cam-video');
-  v.srcObject = cam.stream;
-  $('#cam-texto').textContent = texto;
-  $('#cam-modal').hidden = false;
-  await v.play().catch(() => {});
-  return new Promise(res => { cam.resolver = res; });
-}
-
-function cerrarCam(blob) {
-  cam.stream?.getTracks().forEach(t => t.stop());
-  cam.stream = null;
-  $('#cam-modal').hidden = true;
-  const res = cam.resolver; cam.resolver = null;
-  if (res) res(blob);
-}
-
-async function capturarCirculo() {
-  const v = $('#cam-video');
-  const vw = v.videoWidth, vh = v.videoHeight;
-  const caja = v.getBoundingClientRect();
-  const escala = Math.max(caja.width / vw, caja.height / vh); // object-fit: cover
-  const rVideo = ($('.cam-circulo').getBoundingClientRect().width / 2) / escala * 1.04;
-  let fuente = v, W = vw, H = vh;
-  try { // foto a resolución completa si el navegador lo permite (Chrome Android)
-    if (window.ImageCapture) {
-      const bmp = await createImageBitmap(await new ImageCapture(cam.stream.getVideoTracks()[0]).takePhoto());
-      if (Math.abs(bmp.width / bmp.height - vw / vh) < 0.02) { fuente = bmp; W = bmp.width; H = bmp.height; }
-    }
-  } catch (e) {}
-  const r = Math.min(rVideo * W / vw, W / 2, H / 2);
-  const lado = Math.round(2 * r);
-  const c = document.createElement('canvas');
-  c.width = c.height = lado;
-  c.getContext('2d').drawImage(fuente, W / 2 - r, H / 2 - r, 2 * r, 2 * r, 0, 0, lado, lado);
-  return c;
-}
-
-function brillo(canvas) {
-  const m = document.createElement('canvas'); m.width = m.height = 64;
-  const ctx = m.getContext('2d'); ctx.drawImage(canvas, 0, 0, 64, 64);
-  const d = ctx.getImageData(0, 0, 64, 64).data;
-  let t = 0; for (let i = 0; i < d.length; i += 4) t += (d[i] + d[i + 1] + d[i + 2]) / 3;
-  return t / (d.length / 4);
-}
-
-$('#cam-cancelar').addEventListener('click', () => cerrarCam(null));
-$('#cam-disparar').addEventListener('click', async () => {
-  const c = await capturarCirculo();
-  if (brillo(c) < 20 && confirm('La foto ha salido muy oscura. ¿Quieres repetirla?')) return;
-  c.toBlob(b => cerrarCam(b), 'image/jpeg', 0.95);
-});
-
 function montarFlancos() {
   const cont = $('#flancos');
   POSICIONES.forEach(pos => {
     const card = $('#tpl-flanco').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
-    const input = $('input[type=file]', card);
-    const enviarFlanco = async (fichero, guia) => {
-      setEstado(card, 'Leyendo…', 'busy');
-      const fd = new FormData();
-      fd.append('foto', fichero, fichero.name || 'flanco.jpg');
-      if (guia) fd.append('guia', guia);
-    let foto = null;
+    let foto = null, guia = null;
     const accion = $('.accion', card);
     crearSlot($('.slot', card), f => {
       foto = f;
+      if (!f) guia = null;
       accion.hidden = !f;
       setEstado(card, f ? 'Foto lista: revísala y pulsa «Leer flanco»' : 'Sin foto', f ? 'busy' : '');
-    }, () => abrirCamaraFlanco(pos), () => accion.click());  // con la cámara se lee al momento, como antes
+      if (!f && state.neumaticos[pos].n2) {  // quitar una foto ya leída borra también la lectura
+        api('DELETE', `/inspeccion/${state.id}/flanco/${pos}`).catch(() => {});
+        state.neumaticos[pos].n2 = null;
+        if (state.neumaticos[pos].manual) { delete state.neumaticos[pos].manual.medida; delete state.neumaticos[pos].manual.dot; }
+        $('[name=medida]', card).value = '';
+        $('[name=dot]', card).value = '';
+        $('.data', card).hidden = true;
+        accion.textContent = 'Leer flanco';
+      }
+    }, async () => {
+      reproducirCola(GUIA_VOZ.flancoCamara);
+      const f = await abrirCamaraFlanco(pos);
+      guia = f ? CIRCULO_N2 : null;  // la rueda llena el círculo: el N2 desenrolla el flanco
+      return f;
+    }, () => accion.click());  // con la cámara se lee al momento, como antes
+    $('input[type=file]', card).addEventListener('change', () => { guia = null; });
     accion.addEventListener('click', async () => {
       if (!foto) return;
       accion.disabled = true;
       setEstado(card, 'Leyendo…', 'busy');
       const fd = new FormData(); fd.append('foto', foto);
+      if (guia) fd.append('guia', guia);
       try {
         const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
         state.neumaticos[pos].n2 = n2;
@@ -750,13 +688,6 @@ function montarFlancos() {
       accion.disabled = false;
       accion.textContent = 'Volver a leer';
       $('.data', card).hidden = false;
-      $('.descartar', card).hidden = false;
-    };
-    input.addEventListener('change', () => { if (input.files[0]) enviarFlanco(input.files[0]); });
-    $('.guia', card).addEventListener('click', async () => {
-      reproducirCola(GUIA_VOZ.flancoCamara);
-      const foto = await fotoConGuia(`${pos} · Flanco exterior (el del DOT): rueda dentro del círculo amarillo, llanta en el discontinuo`);
-      if (foto) enviarFlanco(foto, 'circulo');
     });
     $('.save', card).addEventListener('click', async () => {
       const body = { medida: $('[name=medida]', card).value.trim(), dot: $('[name=dot]', card).value.trim() };
@@ -765,17 +696,6 @@ function montarFlancos() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
-    });
-    $('.descartar', card).addEventListener('click', async () => {
-      try { await api('DELETE', `/inspeccion/${state.id}/flanco/${pos}`); } catch (e) {}
-      state.neumaticos[pos].n2 = null;
-      if (state.neumaticos[pos].manual) { delete state.neumaticos[pos].manual.medida; delete state.neumaticos[pos].manual.dot; }
-      input.value = '';
-      $('[name=medida]', card).value = '';
-      $('[name=dot]', card).value = '';
-      $('.data', card).hidden = true;
-      $('.descartar', card).hidden = true;
-      resetEstado(card, 'Sin foto');
     });
     cont.appendChild(card);
   });
@@ -811,33 +731,28 @@ function montarBandas() {
         setEstado(card, 'Error: mide a mano', 'err');
       }
       $('.data', card).hidden = false;
-      $('.descartar', card).hidden = false;
       pintarSemaforo(card);
     };
-    $$('.zonas-foto label', card).forEach(label => label.addEventListener('click', e => {
-      if (explicacionMonedaDada) return;
-      explicacionMonedaDada = true;
-      e.preventDefault();
-      reproducirCola(GUIA_VOZ.bandasPrimeraFoto);
-      setEstado(card, 'Escucha cómo hacer la foto y vuelve a pulsar la zona', 'busy');
-    }));
-    $$('input[type=file]', card).forEach(input => input.addEventListener('change', () => {
-      if (!input.files[0]) return;
-      fotos[input.dataset.zona] = input.files[0];
-      input.parentElement.classList.add('hecha');
-      guiarSiguienteBanda(pos);
-      // Se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido antes)
-      if (Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) medir();
-      else setEstado(card, `${Object.keys(fotos).length}/3 fotos`, 'busy');
-    }));
     const accion = $('.accion', card);
     $$('.slot', card).forEach(slot => crearSlot(slot, f => {
       if (f) fotos[slot.dataset.zona] = f; else delete fotos[slot.dataset.zona];
       const n = Object.keys(fotos).length;
+      if (f) guiarSiguienteBanda(pos);
+      if (!n && state.neumaticos[pos].n3) {  // sin fotos: se borra también la medición
+        api('DELETE', `/inspeccion/${state.id}/banda/${pos}`).catch(() => {});
+        state.neumaticos[pos].n3 = null;
+        if (state.neumaticos[pos].manual) delete state.neumaticos[pos].manual.profundidad_mm;
+        ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = ''; });
+        $('.semaforo', card).innerHTML = '';
+        $('.data', card).hidden = true;
+      }
       accion.hidden = n === 0;
       accion.textContent = n === 3 ? 'Medir profundidad' : `Medir con ${n} de 3 fotos`;
       setEstado(card, n ? `${n}/3 fotos: revísalas y pulsa «Medir»` : 'Sin fotos', n ? 'busy' : '');
-    }, () => abrirCamaraFoto({ pos, modo: 'banda', titulo: `${pos} · banda ${slot.dataset.zona}`, nombre: `${pos}.jpg` }),  // se envía como «zona_POS.jpg»
+    }, () => {
+      if (!explicacionMonedaDada) { explicacionMonedaDada = true; reproducirCola(GUIA_VOZ.bandasPrimeraFoto); }
+      return abrirCamaraFoto({ pos, modo: 'banda', titulo: `${pos} · banda ${slot.dataset.zona}`, nombre: `${pos}.jpg` });
+    },  // se envía como «zona_POS.jpg»
     // Como antes: se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido)
     () => { if ((Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) && !accion.disabled) accion.click(); }));
     accion.addEventListener('click', async () => {
@@ -855,18 +770,6 @@ function montarBandas() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
-    });
-    $('.descartar', card).addEventListener('click', async () => {
-      try { await api('DELETE', `/inspeccion/${state.id}/banda/${pos}`); } catch (e) {}
-      state.neumaticos[pos].n3 = null;
-      if (state.neumaticos[pos].manual) delete state.neumaticos[pos].manual.profundidad_mm;
-      Object.keys(fotos).forEach(z => delete fotos[z]);
-      $$('input[type=file]', card).forEach(i => { i.value = ''; i.parentElement.classList.remove('hecha'); });
-      ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = ''; });
-      $('.semaforo', card).innerHTML = '';
-      $('.data', card).hidden = true;
-      $('.descartar', card).hidden = true;
-      resetEstado(card, 'Sin fotos');
     });
     cont.appendChild(card);
   });

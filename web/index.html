@@ -5,9 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f2328">
   <title>Rodi Vision</title>
-  <link rel="stylesheet" href="styles.css?v=0448">
-  <link rel="stylesheet" href="camara.css?v=0448">
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=0528">
 </head>
 <body>
   <header class="topbar">
@@ -124,13 +122,6 @@
     </section>
   </main>
 
-  <div id="cam-modal" class="cam-modal" hidden>
-    <video id="cam-video" playsinline muted autoplay></video>
-    <div class="cam-circulo"><div class="cam-llanta"></div></div>
-    <div id="cam-texto" class="cam-texto"></div>
-    <div class="cam-botones">
-      <button id="cam-cancelar" class="btn">Cancelar</button>
-      <button id="cam-disparar" class="btn primary">Hacer foto</button>
   <!-- Cámara con plantilla circular para el flanco (N2) -->
   <div id="cam" class="cam" hidden>
     <video id="cam-video" playsinline muted autoplay></video>
@@ -169,11 +160,6 @@
   <template id="tpl-flanco">
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin foto</span></header>
-      <div class="row">
-        <button class="btn small primary guia">Foto con guía</button>
-        <label class="btn small"><input type="file" accept="image/*" hidden>Subir foto</label>
-      </div>
-      <button class="btn small descartar" hidden>Descartar foto</button>
       <div class="slot" data-etiqueta="Flanco">
         <div class="elegir">
           <button class="btn small foto" type="button">Hacer foto</button>
@@ -216,7 +202,6 @@
           <div class="preview" hidden><img alt="Foto exterior"><span class="cap">Exterior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
         </div>
       </div>
-      <button class="btn small descartar" hidden>Descartar fotos</button>
       <button class="btn small accion" type="button" hidden>Medir profundidad</button>
       <div class="data" hidden>
         <div class="zones">
@@ -230,8 +215,7 @@
     </article>
   </template>
 
-  <script src="app.js?v=0448"></script>
   <div id="visor" class="visor" hidden><img alt="Foto ampliada"><span class="cerrar">Toca para cerrar</span></div>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=0528"></script>
 </body>
 </html>
