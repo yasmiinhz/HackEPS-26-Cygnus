@@ -221,15 +221,11 @@ function ir(n) {
     s.classList.toggle('active', k === n);
     s.classList.toggle('done', k < n);
   });
-<<<<<<< HEAD
   if (n === 3) {
     const sig = POSICIONES.map(p => ({ pos: p, zona: ZONAS.find(z => !FOTOS_BANDA[p]?.[z]) })).find(x => x.zona);
     reproducirCola(sig ? [...GUIA_VOZ.bandasEntrada, AUDIO_RUEDA[sig.pos], AUDIO_ZONA[sig.zona]] : GUIA_VOZ.bandasEntrada);
   }
-  if (n === 5) cargarInforme();
-=======
   if (n === 5) pintarChecklist();
->>>>>>> origin/main
   window.scrollTo(0, 0);
 }
 
@@ -274,11 +270,6 @@ $('#btn-empezar').addEventListener('click', async () => {
   }
 });
 
-<<<<<<< HEAD
-$('#in-matricula').addEventListener('keydown', e => {
-  if (e.key === 'Enter') { e.preventDefault(); $('#btn-empezar').click(); }
-});
-=======
 /* ---------------- Selección de fotos con vista previa ---------------- */
 
 function abrirVisor(src) {
@@ -309,9 +300,7 @@ function crearSlot(slot, onCambio) {
     if (!url) return;
     visible = false; img.hidden = true; sinVista.hidden = false;
   });
-  input.addEventListener('change', () => {
-    const f = input.files[0];
-    if (!f) return;
+  const poner = f => {
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(f);
     const heic = /\.(heic|heif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
@@ -321,20 +310,18 @@ function crearSlot(slot, onCambio) {
     img.src = url;
     preview.hidden = false; elegir.hidden = true;
     onCambio(f);
-  });
+  };
+  input.addEventListener('change', () => { if (input.files[0]) poner(input.files[0]); });
   img.addEventListener('click', () => url && visible && abrirVisor(url));
   $('.quitar', preview).addEventListener('click', e => { e.preventDefault(); quitar(); });
-  return { quitar };
+  return { quitar, poner };
 }
->>>>>>> origin/main
+
+$('#in-matricula').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#btn-empezar').click(); }
+});
 
 /* ---------------- 2 · Flancos (N2) ---------------- */
-
-function resetEstado(card, texto) {
-  const st = $('.state', card);
-  st.textContent = texto;
-  st.className = 'state muted';
-}
 
 /* Cámara con guía: el recepcionista encaja la rueda en el círculo y se envía solo ese recorte */
 
@@ -405,32 +392,43 @@ $('#cam-disparar').addEventListener('click', async () => {
   c.toBlob(b => cerrarCam(b), 'image/jpeg', 0.95);
 });
 
+
 function montarFlancos() {
   const cont = $('#flancos');
   POSICIONES.forEach(pos => {
     const card = $('#tpl-flanco').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
-<<<<<<< HEAD
-    const input = $('input[type=file]', card);
-    const enviarFlanco = async (fichero, guia) => {
-      setEstado(card, 'Leyendo…', 'busy');
-      const fd = new FormData();
-      fd.append('foto', fichero, fichero.name || 'flanco.jpg');
-      if (guia) fd.append('guia', guia);
-=======
-    let foto = null;
+    let foto = null, guia = null;
     const accion = $('.accion', card);
-    crearSlot($('.slot', card), f => {
+    const slot = crearSlot($('.slot', card), f => {
       foto = f;
+      if (!f) guia = null;
       accion.hidden = !f;
       setEstado(card, f ? 'Foto lista: revísala y pulsa «Leer flanco»' : 'Sin foto', f ? 'busy' : '');
+      if (!f && state.neumaticos[pos].n2) {
+        api('DELETE', `/inspeccion/${state.id}/flanco/${pos}`).catch(() => {});
+        state.neumaticos[pos].n2 = null;
+        if (state.neumaticos[pos].manual) { delete state.neumaticos[pos].manual.medida; delete state.neumaticos[pos].manual.dot; }
+        $('[name=medida]', card).value = '';
+        $('[name=dot]', card).value = '';
+        $('.data', card).hidden = true;
+        accion.textContent = 'Leer flanco';
+      }
     });
+    $('.guia', card).addEventListener('click', async () => {
+      reproducirCola(GUIA_VOZ.flancoCamara);
+      const blob = await fotoConGuia(`${pos} · Flanco exterior (el del DOT): rueda dentro del círculo amarillo, llanta en el discontinuo`);
+      if (!blob) return;
+      slot.poner(new File([blob], `flanco_${pos}_guia.jpg`, { type: 'image/jpeg' }));
+      guia = 'circulo';
+    });
+    $('input[type=file]', card).addEventListener('change', () => { guia = null; });
     accion.addEventListener('click', async () => {
       if (!foto) return;
       accion.disabled = true;
       setEstado(card, 'Leyendo…', 'busy');
       const fd = new FormData(); fd.append('foto', foto);
->>>>>>> origin/main
+      if (guia) fd.append('guia', guia);
       try {
         const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
         state.neumaticos[pos].n2 = n2;
@@ -444,13 +442,6 @@ function montarFlancos() {
       accion.disabled = false;
       accion.textContent = 'Volver a leer';
       $('.data', card).hidden = false;
-      $('.descartar', card).hidden = false;
-    };
-    input.addEventListener('change', () => { if (input.files[0]) enviarFlanco(input.files[0]); });
-    $('.guia', card).addEventListener('click', async () => {
-      reproducirCola(GUIA_VOZ.flancoCamara);
-      const foto = await fotoConGuia(`${pos} · Flanco exterior (el del DOT): rueda dentro del círculo amarillo, llanta en el discontinuo`);
-      if (foto) enviarFlanco(foto, 'circulo');
     });
     $('.save', card).addEventListener('click', async () => {
       const body = { medida: $('[name=medida]', card).value.trim(), dot: $('[name=dot]', card).value.trim() };
@@ -459,17 +450,6 @@ function montarFlancos() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
-    });
-    $('.descartar', card).addEventListener('click', async () => {
-      try { await api('DELETE', `/inspeccion/${state.id}/flanco/${pos}`); } catch (e) {}
-      state.neumaticos[pos].n2 = null;
-      if (state.neumaticos[pos].manual) { delete state.neumaticos[pos].manual.medida; delete state.neumaticos[pos].manual.dot; }
-      input.value = '';
-      $('[name=medida]', card).value = '';
-      $('[name=dot]', card).value = '';
-      $('.data', card).hidden = true;
-      $('.descartar', card).hidden = true;
-      resetEstado(card, 'Sin foto');
     });
     cont.appendChild(card);
   });
@@ -505,10 +485,9 @@ function montarBandas() {
         setEstado(card, 'Error: mide a mano', 'err');
       }
       $('.data', card).hidden = false;
-      $('.descartar', card).hidden = false;
       pintarSemaforo(card);
     };
-<<<<<<< HEAD
+    const accion = $('.accion', card);
     $$('.zonas-foto label', card).forEach(label => label.addEventListener('click', e => {
       if (explicacionMonedaDada) return;
       explicacionMonedaDada = true;
@@ -516,23 +495,21 @@ function montarBandas() {
       reproducirCola(GUIA_VOZ.bandasPrimeraFoto);
       setEstado(card, 'Escucha cómo hacer la foto y vuelve a pulsar la zona', 'busy');
     }));
-    $$('input[type=file]', card).forEach(input => input.addEventListener('change', () => {
-      if (!input.files[0]) return;
-      fotos[input.dataset.zona] = input.files[0];
-      input.parentElement.classList.add('hecha');
-      guiarSiguienteBanda(pos);
-      // Se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido antes)
-      if (Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) medir();
-      else setEstado(card, `${Object.keys(fotos).length}/3 fotos`, 'busy');
-=======
-    const accion = $('.accion', card);
     $$('.slot', card).forEach(slot => crearSlot(slot, f => {
       if (f) fotos[slot.dataset.zona] = f; else delete fotos[slot.dataset.zona];
       const n = Object.keys(fotos).length;
+      if (f) guiarSiguienteBanda(pos);
+      if (!n && state.neumaticos[pos].n3) {
+        api('DELETE', `/inspeccion/${state.id}/banda/${pos}`).catch(() => {});
+        state.neumaticos[pos].n3 = null;
+        if (state.neumaticos[pos].manual) delete state.neumaticos[pos].manual.profundidad_mm;
+        ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = ''; });
+        $('.semaforo', card).innerHTML = '';
+        $('.data', card).hidden = true;
+      }
       accion.hidden = n === 0;
       accion.textContent = n === 3 ? 'Medir profundidad' : `Medir con ${n} de 3 fotos`;
       setEstado(card, n ? `${n}/3 fotos: revísalas y pulsa «Medir»` : 'Sin fotos', n ? 'busy' : '');
->>>>>>> origin/main
     }));
     accion.addEventListener('click', async () => {
       accion.disabled = true;
@@ -549,18 +526,6 @@ function montarBandas() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
-    });
-    $('.descartar', card).addEventListener('click', async () => {
-      try { await api('DELETE', `/inspeccion/${state.id}/banda/${pos}`); } catch (e) {}
-      state.neumaticos[pos].n3 = null;
-      if (state.neumaticos[pos].manual) delete state.neumaticos[pos].manual.profundidad_mm;
-      Object.keys(fotos).forEach(z => delete fotos[z]);
-      $$('input[type=file]', card).forEach(i => { i.value = ''; i.parentElement.classList.remove('hecha'); });
-      ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = ''; });
-      $('.semaforo', card).innerHTML = '';
-      $('.data', card).hidden = true;
-      $('.descartar', card).hidden = true;
-      resetEstado(card, 'Sin fotos');
     });
     cont.appendChild(card);
   });

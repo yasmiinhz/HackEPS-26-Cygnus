@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f2328">
   <title>Rodi Vision</title>
-  <link rel="stylesheet" href="styles.css?v=0448">
-  <link rel="stylesheet" href="camara.css?v=0448">
+  <link rel="stylesheet" href="styles.css?v=0500">
+  <link rel="stylesheet" href="camara.css?v=0500">
 </head>
 <body>
   <header class="topbar">
@@ -136,19 +136,12 @@
   <template id="tpl-flanco">
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin foto</span></header>
-<<<<<<< HEAD
-      <div class="row">
-        <button class="btn small primary guia">Foto con guía</button>
-        <label class="btn small"><input type="file" accept="image/*" hidden>Subir foto</label>
-      </div>
-      <button class="btn small descartar" hidden>Descartar foto</button>
-=======
       <div class="slot" data-etiqueta="Flanco">
+        <button class="btn small primary guia" type="button">Foto con guía</button>
         <label class="btn small elegir"><input type="file" accept="image/*" hidden>Hacer o elegir foto</label>
         <div class="preview" hidden><img alt="Foto del flanco"><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
       </div>
       <button class="btn small accion" type="button" hidden>Leer flanco</button>
->>>>>>> origin/main
       <div class="data" hidden>
         <label class="field"><span>Medida</span><input name="medida" placeholder="205/55 R16 91V"></label>
         <label class="field"><span>DOT (semana y año)</span><input name="dot" placeholder="3423" inputmode="numeric"></label>
@@ -174,11 +167,7 @@
           <div class="preview" hidden><img alt="Foto exterior"><span class="cap">Exterior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
         </div>
       </div>
-<<<<<<< HEAD
-      <button class="btn small descartar" hidden>Descartar fotos</button>
-=======
       <button class="btn small accion" type="button" hidden>Medir profundidad</button>
->>>>>>> origin/main
       <div class="data" hidden>
         <div class="zones">
           <label class="field"><span>Interior (mm)</span><input name="interior" inputmode="decimal"></label>
@@ -191,11 +180,7 @@
     </article>
   </template>
 
-<<<<<<< HEAD
-  <script src="app.js?v=0448"></script>
-=======
   <div id="visor" class="visor" hidden><img alt="Foto ampliada"><span class="cerrar">Toca para cerrar</span></div>
-  <script src="app.js"></script>
->>>>>>> origin/main
+  <script src="app.js?v=0500"></script>
 </body>
 </html>
