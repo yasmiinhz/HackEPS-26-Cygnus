@@ -76,6 +76,7 @@ class Inspeccion(BaseModel):
     matricula: str
     neumaticos: dict[str, Neumatico]
     ficha: Optional[FichaN5] = None
+    informe: Optional[dict] = None
 
 
 INSPECCIONES: dict[str, Inspeccion] = {}
@@ -388,7 +389,42 @@ def informe(id_inspeccion: str, pdf: bool = True):
             print(f"[N4] PDF no disponible ({e}); se sirve el HTML", flush=True)
             ruta = guardar_informe(informe_dict, carpeta, pdf=False, **contexto)
         informe_dict["informe_url"] = f"/informes/{id_inspeccion}/{ruta.name}"
+    insp.informe = informe_dict
     return informe_dict
+
+
+class EnvioCorreo(BaseModel):
+    email: str
+    mostrar: bool = False  # True: abre el borrador en Outlook en vez de enviarlo
+
+
+@app.post("/inspeccion/{id_inspeccion}/informe/enviar")
+def enviar_informe(id_inspeccion: str, datos: EnvioCorreo):
+    """Manda el informe en PDF al cliente por Outlook (win32com)."""
+    insp = _inspeccion(id_inspeccion)
+    if "@" not in datos.email:
+        raise HTTPException(422, "Correo no válido")
+    if insp.informe is None:
+        informe(id_inspeccion)  # todavía no se había generado
+    carpeta = INFORMES / id_inspeccion
+    candidatos = sorted(carpeta.glob("*.pdf")) or sorted(carpeta.glob("*.html"))
+    if not candidatos:
+        raise HTTPException(409, "No hay informe generado para esta inspección")
+
+    enviar = _funcion("core.envio_correo", "enviar_informe")
+    if enviar is None:
+        raise HTTPException(501, "Envío por correo no disponible (falta core/envio_correo.py o pywin32)")
+    try:
+        r = enviar(datos.email, candidatos[0], matricula=insp.matricula,
+                   recomendacion=(insp.informe or {}).get("recomendacion"),
+                   desperfectos=len(insp.ficha.danos) if insp.ficha else None,
+                   mostrar=datos.mostrar)
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"No se pudo enviar el correo: {type(e).__name__}: {e}")
+    return {"estado": r.estado, "enviado": r.estado == "enviado", "email": datos.email,
+            "adjunto": r.adjunto.name, "remitente": r.remitente, "aviso": r.aviso,
+            "segundos": round(r.segundos, 1)}
 
 
 # ---------------------------------------------------------------------------
