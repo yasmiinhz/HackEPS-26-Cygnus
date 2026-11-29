@@ -57,7 +57,16 @@ cópialos a mano en la raíz del proyecto.
 ```bash
 GEMINI_API_KEY=tu_clave
 GEMINI_MODEL=gemini-4-neon
+
+# Envío del informe por correo (SMTP; funciona en cualquier sistema)
+SMTP_HOST=smtp.gmail.com          # Brevo: smtp-relay.brevo.com
+SMTP_PORT=465                     # 465 = SSL; 587 = STARTTLS (Brevo)
+SMTP_USER=cuenta@gmail.com
+SMTP_PASSWORD=xxxx xxxx xxxx xxxx # Gmail: contraseña de aplicación, no la normal
+SMTP_FROM=cuenta@gmail.com        # opcional; en Brevo, el remitente verificado
 ```
+
+Sin `SMTP_USER`, el correo se envía con Outlook de escritorio (solo en Windows, con `pywin32`).
 
 La clave solo hace falta en el ordenador que ejecuta el backend; el resto del equipo usa la app.
 
@@ -283,6 +292,8 @@ python -m vision.n5_ficha VIDEO FICHA.json               # rehace una ficha exis
 ```bash
 python corregir.py --nivel 1 --entrada carpeta/ --salida resultados/
 python corregir.py --nivel 2 --entrada fotos/   --salida resultados/
+python corregir.py --nivel 3 --entrada bandas/  --salida resultados/ [--moneda 50cent]
+python corregir.py --nivel completo --entrada neumaticos/ --salida resultados/
 ```
 
 Escribe un `.json` por elemento con el mismo nombre que la entrada (`img_001.jpg` → `img_001.json`),
@@ -292,7 +303,13 @@ y el motivo en `errores`, y se sigue con el resto.
 - **Nivel 1:** carpeta con un `.txt` por neumático, un `.txt` con un código por línea, un `.csv`
   (`id`, `texto`) o un `.json`.
 - **Nivel 2:** carpeta de fotos del flanco (`.jpg`, `.png`, `.heic`…) o una sola foto.
-- **Nivel 3:** *pendiente de conectar al script.*
+- **Nivel 3:** una foto, una carpeta de fotos (cada foto es un neumático, salvo que el nombre lleve la
+  zona: `neum1_interior.jpg`, `neum1_centro.jpg`… se juntan en `neum1.json`) o una subcarpeta por
+  neumático con 1–3 fotos. `--moneda 50cent` si no se ha usado 1 €.
+- **Flujo completo (N2 → N1 → N3):** una subcarpeta por neumático con la foto del flanco (`flanco` en el
+  nombre, o la única foto sin zona) y 1–3 fotos de la banda con la zona en el nombre. Cada JSON lleva
+  `flanco` (`ResultadoN2` revalidado con N1), `banda` (`ResultadoN3`), `minima_mm`, `estado` y `errores`.
+  Si falla el flanco, la banda se mide igualmente (y al revés).
 
 Tests: `python -m pytest` (`eval/test_corregir.py`, `tests/test_n3.py`).
 
