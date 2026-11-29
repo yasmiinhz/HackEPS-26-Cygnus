@@ -10,7 +10,7 @@ recepcionista puede corregir a mano. En cuanto alguien sube su nivel, se activa 
 
 Funciones que busca:
     vision.n2_flanco.analizar_n2(ruta_img) -> ResultadoN2
-    vision.n3_dibujo.analizar_n3(rutas_img) -> ResultadoN3
+    vision.n3_dibujo.analizar_n3(rutas_img, moneda=...) -> ResultadoN3
     core.n4_informe.generar_n4({"DI": {"flanco", "banda", ...}}, matricula) -> InformeN4 (+ guardar_informe)
     vision.n5_360.analizar_n5(ruta_video, tramos) -> FichaN5      (+ vision.n5_ficha.generar_ficha)
 
@@ -20,6 +20,7 @@ subidos en datos_app/ (en .gitignore: son datos de Rodi y de clientes).
 
 from __future__ import annotations
 
+import hmac
 import importlib
 import json
 import os
@@ -32,8 +33,10 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -56,8 +59,34 @@ for carpeta in (SUBIDAS, FICHAS, INFORMES):
 
 POSICIONES_VALIDAS = ("DI", "DD", "TI", "TD")
 
+load_dotenv()  # API_TOKEN (y la clave de Gemini) desde el .env
+
 app = FastAPI(title="Rodi Vision")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# Acceso con token (opcional). Con API_TOKEN en el .env, todo (app, API, fichas e informes) lo pide:
+# se abre la app una vez con https://.../?token=XXX y una cookie lo recuerda; desde scripts, cabecera
+# "Authorization: Bearer XXX". Sin API_TOKEN, acceso libre (como en local).
+COOKIE_TOKEN = "rodi_token"
+
+
+@app.middleware("http")
+async def _exigir_token(request: Request, call_next):
+    token = os.getenv("API_TOKEN", "")
+    if not token:
+        return await call_next(request)
+    en_url = request.query_params.get("token", "")
+    dado = (en_url or request.cookies.get(COOKIE_TOKEN, "")
+            or request.headers.get("authorization", "").removeprefix("Bearer ").strip())
+    if not hmac.compare_digest(dado.encode(), token.encode()):
+        return PlainTextResponse("Acceso restringido: abre la app con el enlace que lleva ?token=...",
+                                 status_code=401)
+    respuesta = await call_next(request)
+    if en_url:
+        https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto", ""))
+        respuesta.set_cookie(COOKIE_TOKEN, token, max_age=30 * 24 * 3600, httponly=True,
+                             samesite="strict", secure=https)
+    return respuesta
 
 
 @app.middleware("http")
@@ -195,7 +224,8 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...), gui
 
 
 @app.post("/inspeccion/{id_inspeccion}/banda/{pos}", response_model=ResultadoN3)
-def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...)):
+def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...),
+                moneda: str = Form("1eur")):
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     if not 1 <= len(fotos) <= 3:
         raise HTTPException(422, "Hay que enviar de 1 a 3 fotos de la banda")
@@ -210,9 +240,9 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
     else:
         try:
             if all(zonas):
-                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", zonas=zonas))
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", zonas=zonas, moneda=moneda))
             else:
-                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}"))
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", moneda=moneda))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])

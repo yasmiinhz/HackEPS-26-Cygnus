@@ -55,7 +55,7 @@ h1 { font-size: 22px; margin: 8px 0 4px; }
 
 .field { display: block; margin: 10px 0; }
 .field span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-.field input {
+.field input, .field select {
   width: 100%; padding: 12px; font-size: 17px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
 }
 

@@ -90,8 +90,14 @@ informes (`/informes/…`). `GET /salud` indica qué niveles están disponibles.
 
 Para usarla **desde el móvil** hace falta HTTPS (sin él, el navegador no da acceso a la cámara):
 
-- **Tailscale** (privado, solo los dispositivos del equipo): `tailscale serve 8000` → `https://<mac>.<tailnet>.ts.net`
-- **ngrok** (enlace público, útil en un móvil ajeno): `ngrok http 8000`
+- **Tailscale** (lo que usamos para probar; privado, solo los dispositivos del equipo):
+  `tailscale serve 8000` → `https://<tu-mac>.<tailnet>.ts.net`
+- **ngrok** (enlace público, útil si se prueba en un móvil ajeno): `ngrok http 8000`
+
+**Acceso con token** (recomendado con un enlace público). Con `API_TOKEN=una_clave_larga` en el `.env`, la
+app, la API, las fichas y los informes piden el token: se abre una vez con `https://<enlace>/?token=una_clave_larga`
+y una cookie lo recuerda 30 días (desde scripts: cabecera `Authorization: Bearer una_clave_larga`). Sin
+`API_TOKEN`, acceso libre.
 
 Si la API no responde, la app funciona con datos de prueba y lo avisa; `?mock` en la URL lo fuerza.
 
@@ -128,7 +134,7 @@ certeza qué lado se ve en cada momento.
 |---|---|---|---|
 | POST | `/inspeccion` | `{"matricula"}` | `{"id_inspeccion"}` |
 | POST | `/inspeccion/{id}/flanco/{pos}` | `foto` | `ResultadoN2` |
-| POST | `/inspeccion/{id}/banda/{pos}` | `fotos` (1–3, nombre `interior_…`, `centro_…`, `exterior_…`) | `ResultadoN3` |
+| POST | `/inspeccion/{id}/banda/{pos}` | `fotos` (1–3, nombre `interior_…`, `centro_…`, `exterior_…`) + `moneda` (`1eur` por defecto o `50cent`) | `ResultadoN3` |
 | PUT | `/inspeccion/{id}/neumatico/{pos}` | corrección manual (`medida`, `dot`, `profundidad_mm`) | neumático actualizado |
 | POST | `/inspeccion/{id}/video360` | `video` + `tramos` (opcional) | `FichaN5` |
 | PUT | `/inspeccion/{id}/matricula` | `{"matricula"}` | matrícula confirmada |
@@ -178,7 +184,10 @@ delante tapa la parte hundida, así que `profundidad = 23,25 − altura visible`
 (Hough + manchas claras, borde fino con rayos radiales + RANSAC, elipse si la foto está algo inclinada) y
 la línea de la goma sobre la moneda (columna a columna + RANSAC). Como
 `profundidad = 11,625 · (1 − d/R)` (d = distancia centro→línea, R = radio en esa dirección), no hace falta
-la escala en px/mm. También vale una moneda de 50 céntimos (24,25 mm): `moneda="50cent"`.
+la escala en px/mm. También vale una moneda de 50 céntimos (24,25 mm): `moneda="50cent"` (en la app, el
+selector «Moneda» del paso Bandas). El N3 comprueba la moneda por el color: la de 1 € tiene el centro plateado y
+la de 50 céntimos es toda dorada; si no cuadra con la indicada, o es una de 2 € (anillo plateado), esa zona va a
+`null` con el motivo en `errores`. Con 50 céntimos solo cuentan como moneda los círculos dorados por dentro.
 
 **Protocolo de fotos.**
 
@@ -212,7 +221,8 @@ la escala en px/mm. También vale una moneda de 50 céntimos (24,25 mm): `moneda
 **Control de calidad:** foto oscura o quemada, borrosa, moneda no encontrada, muy pequeña, muy inclinada,
 varias formas redondas, moneda entera (no metida en la ranura), línea de la goma ambigua o medida fuera de
 rango → esa zona va a `null` y `errores` dice cómo repetir la foto. Las señales intermedias bajan la
-`confianza`.
+`confianza`. El informe (N4) no usa una banda con confianza `baja`: el recepcionista la confirma
+a mano con «Guardar corrección».
 
 **Calibración:** `vision/n3_calibracion.json` permite corregir un sesgo sistemático
 (`python eval/n3.py --calibrar`). Ahora mismo está **sin calibrar**: falta medir con el profundímetro los

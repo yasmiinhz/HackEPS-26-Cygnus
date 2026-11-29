@@ -76,10 +76,23 @@ MIN_CONTRASTE_MONEDA = 25.0     # gris moneda - gris goma
 MIN_PUNTUACION_MONEDA = 0.30
 RATIO_ELIPSE_MEDIA = 0.93       # eje menor / eje mayor: por debajo -> confianza media
 RATIO_ELIPSE_RECHAZO = 0.85     # por debajo -> foto demasiado inclinada
+# La elipse sustituye al círculo si está achatada por debajo de esto y encaja claramente mejor. Con
+# 0,965 se descartaban elipses buenas de monedas achatadas un 2-3 % y el círculo (radio del eje
+# corto, centro desplazado) daba hasta 0,5 mm menos.
+RATIO_ELIPSE_MODELO = 0.985
 DIFERENCIA_MODELOS_MM_MEDIA = 0.25  # círculo vs elipse dan medidas distintas -> media
 DIFERENCIA_MODELOS_MM_BAJA = 0.50   # -> baja
 MAX_DIFERENCIA_RADIOS = 0.30    # varias monedas en una foto: radios parecidos
+RADIO_HOUGH_PX = 45             # radio al que se reduce cada franja para buscar círculos (velocidad)
 MAX_MONEDAS_POR_FOTO = 3
+# Tipo de moneda por el color: amarillo (b - a de Lab) del anillo menos el del centro.
+# 1 €: centro plateado (+13 a +25 en fotos reales); 50 céntimos: toda dorada (0 a +6);
+# 2 €: anillo plateado (-26). Del centro dorado de una de 2 € solo, sale "toda dorada".
+UMBRAL_PATRON_BIMETALICA = 9.0
+# Con 50 céntimos (toda de oro nórdico) solo cuentan como moneda los círculos dorados por dentro:
+# amarillo (b - a de Lab) de la mitad superior del disco. Monedas reales: +44 a +54; agujeros del
+# tapacubos, muelles, nudillos o la mano: +20 como mucho.
+UMBRAL_DORADO_50C = 25.0
 
 # Línea de la goma
 MIN_COLUMNAS_LINEA = 12
@@ -119,6 +132,7 @@ class Moneda:
     sigma_borde_px: float
     puntuacion: float
     elipse_alternativa: Optional[tuple] = None  # el otro modelo (círculo o elipse) para contrastar
+    ajuste: float = 0.0  # fracción de puntos del canto a menos de ~1 % del radio (lo ceñido del círculo)
 
 
 @dataclass
@@ -240,13 +254,20 @@ def _candidatos(gris_u8):
     r_lo = MIN_RADIO_MONEDA_PX // 2
     while r_lo < rmax:
         r_hi = min(rmax, int(r_lo * 2.2))
-        for p1 in (120, 60):
+        # Hough cuesta ~ bordes x rango de radios. La pasada con umbral bajo (p1=60) coge todo el
+        # dibujo de la goma y era ~90 % del tiempo: se hace en una imagen reducida donde el radio
+        # mínimo de la franja mide ~RADIO_HOUGH_PX. La de umbral alto (bordes fuertes, de donde sale
+        # la moneda) sigue a tamaño completo. El círculo exacto lo da después _refinar.
+        s = min(1.0, RADIO_HOUGH_PX / r_lo)
+        reducida = suave if s == 1.0 else cv2.resize(suave, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+        for p1, img, esc in ((120, suave, 1.0), (60, reducida, s)):
+            lo, hi = max(1, round(r_lo * esc)), max(2, round(r_hi * esc))
             circ = cv2.HoughCircles(
-                suave, cv2.HOUGH_GRADIENT, dp=1.5, minDist=max(r_lo, 10),
-                param1=p1, param2=max(20, int(r_lo * 0.5)), minRadius=r_lo, maxRadius=r_hi,
+                img, cv2.HOUGH_GRADIENT, dp=1.5, minDist=max(lo, 10),
+                param1=p1, param2=max(20, int(lo * 0.5)), minRadius=lo, maxRadius=hi,
             )
             if circ is not None:
-                cands += [tuple(map(float, c)) for c in circ[0][:5]]
+                cands += [(float(x) / esc, float(y) / esc, float(rc) / esc) for x, y, rc in circ[0][:5]]
         if r_hi >= rmax:
             break
         r_lo = int(r_hi * 0.9)
@@ -261,36 +282,97 @@ def _candidatos(gris_u8):
     return cands
 
 
-def _bordes_radiales(gris_f, cx, cy, r0, f_min, f_max, n_rayos=180):
-    paso = 0.5
+def _rayos_fuera_de_rango(gris_f, cx, cy, r0, f_max) -> bool:
+    """Centro/radio no finitos o absurdos (ajuste sobre algo que no es la moneda): no se barre."""
     h, w = gris_f.shape[:2]
-    if not all(map(math.isfinite, (cx, cy, r0))) or r0 <= 0 or f_max * r0 > 2 * max(h, w):
-        return np.empty((0, 2)), np.empty(0), np.empty(0)
-    radios = np.arange(f_min * r0, f_max * r0, paso, dtype=np.float32)
+    return not all(map(math.isfinite, (cx, cy, r0))) or r0 <= 0 or f_max * r0 > 2 * max(h, w)
+
+
+def _caidas_exteriores(perf, der, j, k: int, max_listel: int, media):
+    """Canto de la moneda en cada rayo cuando hay sombra en el listel. Con luz lateral, la pared
+    interior del listel (el borde en relieve) queda en sombra y su caída de luz puede ser más
+    fuerte que la del canto. Si tras la caída j la luz se recupera (el listel iluminado) y vuelve
+    a caer poco después, se toma esa caída exterior. Vectorizado: un valor por rayo."""
+    n = perf.shape[1]
+    filas, idx = np.arange(len(j)), np.arange(n)[None, :]
+    fin = np.minimum(n - 1, j + max_listel)
+    ok = fin - j >= 4
+    j2 = np.argmin(np.where((idx >= (j + 2)[:, None]) & (idx <= fin[:, None]), der, np.inf), axis=1)
+    ok &= der[filas, j2] <= 0.4 * der[filas, j]  # la segunda caída no es mucho más floja
+    tramo = (idx >= j[:, None]) & (idx <= j2[:, None])
+    v = np.argmin(np.where(tramo, perf, np.inf), axis=1)
+    valle = perf[filas, v]
+    meseta = np.max(np.where(tramo & (idx >= v[:, None]), perf, -np.inf), axis=1)
+    dentro = media(np.maximum(0, j - k), np.maximum(1, j - 2))
+    a = np.minimum(j2 + 2, n - 1)
+    fuera = np.where(j2 + 2 < n, media(a, np.maximum(np.minimum(j2 + k, n), a + 1)), perf[:, -1])
+    ok &= (meseta - valle >= 0.5 * (dentro - valle)) & (meseta - fuera >= MIN_CONTRASTE_MONEDA * 0.6)
+    return np.where(ok, j2, j)
+
+
+_PASO_RAYO = 0.5
+
+
+def _perfiles(gris_f, cx, cy, r0, f_min, f_max, n_rayos):
+    """Luz a lo largo de n_rayos rayos desde (cx, cy), de f_min*r0 a f_max*r0, y su derivada,
+    más la media por tramos de cada rayo (sumas acumuladas)."""
+    radios = np.arange(f_min * r0, f_max * r0, _PASO_RAYO, dtype=np.float32)
     ang = np.arange(n_rayos, dtype=np.float32) * (2 * math.pi / n_rayos)
     xs = (cx + np.cos(ang)[:, None] * radios[None, :]).astype(np.float32)
     ys = (cy + np.sin(ang)[:, None] * radios[None, :]).astype(np.float32)
     perf = cv2.remap(gris_f, xs, ys, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    der = np.gradient(perf, paso, axis=1)
+    der = np.gradient(perf, _PASO_RAYO, axis=1)
+    filas = np.arange(n_rayos)
+    acum = np.concatenate([np.zeros((n_rayos, 1)), np.cumsum(perf, axis=1, dtype=np.float64)], axis=1)
+
+    def media(a, b):  # media de perf[i, a_i:b_i] en cada rayo (a < b)
+        return (acum[filas, b] - acum[filas, a]) / (b - a)
+
+    return radios, ang, perf, der, media
+
+
+def _fraccion_listel(gris_f, cx, cy, r0, n_rayos=180) -> float:
+    """Fracción de rayos en los que el canto exterior (fuera del listel en sombra) no coincide con
+    la caída de luz más fuerte: si es pequeña, no hace falta ajustar con el canto exterior."""
+    if _rayos_fuera_de_rango(gris_f, cx, cy, r0, 1.35):
+        return 0.0
+    radios, _ang, perf, der, media = _perfiles(gris_f, cx, cy, r0, 0.7, 1.35, n_rayos)
+    if len(radios) < 8:
+        return 0.0
+    j = np.argmin(der, axis=1)
+    k = max(3, int(0.07 * r0 / _PASO_RAYO))
+    j2 = _caidas_exteriores(perf, der, j, k, max(4, int(0.12 * r0 / _PASO_RAYO)), media)
+    return float((j2 != j).mean())
+
+
+def _bordes_radiales(gris_f, cx, cy, r0, f_min, f_max, n_rayos=180, exterior=False):
+    """Canto en cada uno de n_rayos rayos: la caída de luz más fuerte (o, con ``exterior``, la de
+    fuera del listel en sombra). Devuelve (puntos, salto de luz, pendiente) de los rayos válidos."""
+    paso = _PASO_RAYO
+    if _rayos_fuera_de_rango(gris_f, cx, cy, r0, f_max):
+        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
+    radios, ang, perf, der, media = _perfiles(gris_f, cx, cy, r0, f_min, f_max, n_rayos)
+    n = len(radios)
+    if n < 4:  # rayo demasiado corto (radio diminuto): sin bordes
+        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
     k = max(3, int(0.07 * r0 / paso))
-    pts, salto, pendiente = [], [], []
-    for i in range(n_rayos):
-        j = int(np.argmin(der[i]))
-        if j < 1 or j >= len(radios) - 1:
-            continue
-        dentro = perf[i, max(0, j - k):max(1, j - 2)].mean()
-        fuera = perf[i, j + 2:j + k].mean() if j + 2 < len(radios) else perf[i, -1]
-        s = dentro - fuera
-        if s < MIN_CONTRASTE_MONEDA * 0.6:
-            continue
-        a, b, c = der[i, j - 1], der[i, j], der[i, j + 1]
-        den = a - 2 * b + c
-        off = 0.5 * (a - c) / den if abs(den) > 1e-9 else 0.0
-        r = radios[j] + float(np.clip(off, -1, 1)) * paso
-        pts.append((cx + math.cos(ang[i]) * r, cy + math.sin(ang[i]) * r))
-        salto.append(s)
-        pendiente.append(-b)
-    return np.array(pts, dtype=np.float64).reshape(-1, 2), np.array(salto), np.array(pendiente)
+    filas = np.arange(n_rayos)
+    j = np.argmin(der, axis=1)
+    if exterior:
+        j = _caidas_exteriores(perf, der, j, k, max(4, int(0.12 * r0 / paso)), media)
+    valido = (j >= 1) & (j < n - 1)
+    j = np.clip(j, 1, n - 2)
+    dentro = media(np.maximum(0, j - k), np.maximum(1, j - 2))
+    a = np.minimum(j + 2, n - 1)
+    fuera = np.where(j + 2 < n, media(a, np.maximum(np.minimum(j + k, n), a + 1)), perf[:, -1])
+    s = dentro - fuera
+    valido &= s >= MIN_CONTRASTE_MONEDA * 0.6
+    da, db, dc = der[filas, j - 1], der[filas, j], der[filas, j + 1]
+    den = da - 2 * db + dc
+    off = np.where(np.abs(den) > 1e-9, 0.5 * (da - dc) / np.where(den == 0, 1, den), 0.0)
+    r = radios[j] + np.clip(off, -1, 1) * paso
+    pts = np.column_stack([cx + np.cos(ang) * r, cy + np.sin(ang) * r]).astype(np.float64)
+    return pts[valido].reshape(-1, 2), s[valido], -db[valido]
 
 
 def _elipse_alineada(pts):
@@ -350,13 +432,36 @@ def _ajustar_elipse(pts, cx, cy, r, previa=None):
     return el, inl, float(np.sqrt(np.mean(res[inl] ** 2))) if inl.any() else None
 
 
+def _puntos_ajustados(pts, circ) -> int:
+    """Puntos a menos de un 1,2 % del radio (mínimo 1 px) del círculo: lo ceñido que es el ajuste."""
+    cx, cy, r = circ
+    return int((np.abs(np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) - r) < max(1.0, 0.012 * r)).sum())
+
+
 def _refinar(gris_f, cand, rng):
+    """Moneda a partir de un candidato de Hough.
+
+    Con luz lateral, la pared interior del listel queda en sombra y en esos rayos el canto
+    detectado es la sombra: el ajuste da un círculo "de compromiso", algo pequeño y desplazado,
+    que pasa cerca del canto y de la sombra pero justo por ninguno. Si eso pasa en bastantes rayos
+    se repite el ajuste completo (círculo y elipse) con el canto exterior y gana el más ceñido,
+    cada uno medido con su propio modelo: así una moneda inclinada no pierde su elipse."""
+    normal = _refinar_con_canto(gris_f, cand, rng, exterior=False)
+    if _fraccion_listel(gris_f, *cand) < 0.05:
+        return normal
+    ext = _refinar_con_canto(gris_f, cand, np.random.default_rng(1), exterior=True)
+    if ext is not None and (normal is None or ext.ajuste > normal.ajuste + 0.05):
+        return ext
+    return normal
+
+
+def _refinar_con_canto(gris_f, cand, rng, exterior: bool):
     cx, cy, r = cand
     for f_min, f_max in ((0.7, 1.35), (0.8, 1.2)):
-        pts, salto, pend = _bordes_radiales(gris_f, cx, cy, r, f_min, f_max)
+        pts, salto, pend = _bordes_radiales(gris_f, cx, cy, r, f_min, f_max, exterior=exterior)
         circ, inl = _ransac_circulo(pts, max(2.0, 0.035 * r), rng)
-        if circ is None:
-            return None
+        if circ is None or not 0 < circ[2] <= max(gris_f.shape):
+            return None  # sin círculo, o uno absurdo (puntos casi en línea: radio enorme)
         cx, cy, r = circ
     if r < MIN_RADIO_MONEDA_PX * 0.5:
         return None
@@ -370,12 +475,9 @@ def _refinar(gris_f, cand, rng):
         if el is None or rms_el is None:
             break
         (ex, ey), (ew, eh), _a = el
-        # una elipse disparatada (ajuste sobre algo que no es la moneda) no se sigue
-        if not (0.5 * r < min(ew, eh) / 2 and max(ew, eh) / 2 < 1.6 * r
-                and math.hypot(ex - cx, ey - cy) < 0.3 * r):
-            el = None
-            break
-        pts_el, _s, pend_el = _bordes_radiales(gris_f, ex, ey, (ew + eh) / 4, 0.8, 1.2)
+        if not 0.3 * r < (ew + eh) / 4 < 3 * r or math.hypot(ex - cx, ey - cy) > 2 * r:
+            break  # elipse disparatada: se descartará por inestable; no se vuelve a barrer
+        pts_el, _s, pend_el = _bordes_radiales(gris_f, ex, ey, (ew + eh) / 4, 0.8, 1.2, exterior=exterior)
         el, inl_el, rms_el = _ajustar_elipse(pts_el, ex, ey, (ew + eh) / 4, previa=el)
     if el is not None and rms_el is not None:
         (ex, ey), (ew, eh), _a = el
@@ -386,7 +488,7 @@ def _refinar(gris_f, cand, rng):
         rms_c = float(np.sqrt(np.mean(res_c[inl_c] ** 2))) if inl_c.any() else 99.0
         # la elipse solo sustituye al círculo si la foto está inclinada de verdad:
         # se nota en que el círculo ajusta claramente peor (o deja muchos puntos fuera)
-        if estable and ratio_el < 0.965 and (rms_el < 0.8 * rms_c or inl_el.sum() > 1.2 * inl_c.sum()):
+        if estable and ratio_el < RATIO_ELIPSE_MODELO and (rms_el < 0.8 * rms_c or inl_el.sum() > 1.2 * inl_c.sum()):
             alternativa = elipse
             elipse, ratio, inl, pts, pend = el, ratio_el, inl_el, pts_el, pend_el
             (cx, cy), r = (ex, ey), (ew + eh) / 4
@@ -415,21 +517,77 @@ def _refinar(gris_f, cand, rng):
     p_med = float(np.median(pend[inl])) if inl.sum() else 0.0
     sig = contraste / (p_med * math.sqrt(2 * math.pi)) if p_med > 1e-6 else 99.0
     sig = math.sqrt(max(sig * sig - SIGMA_SUAVIZADO_PX ** 2, 0.0))
-    frac_in = inl.sum() / max(len(pts), 1)  # inliers del modelo elegido (tolerancia ~0,02-0,035 r)
+    # inliers del modelo elegido, con la misma tolerancia que el círculo (0,035 r): si la elipse se
+    # puntuara con su tolerancia más estricta, un círculo casi bueno le ganaba en monedas inclinadas
+    if ratio < 1.0:
+        inl = np.abs(_residuo_elipse(pts, elipse)) < max(2.0, 0.035 * r)
+    frac_in = inl.sum() / max(len(pts), 1)
     frac_in = min(1.0, frac_in / 0.8)
     punt = (arco / 360.0) * frac_in * min(1.0, max(contraste, 0) / 60.0)
-    return Moneda(cx, cy, r, elipse, ratio, arco, contraste, g_in, g_out, sig, punt, alternativa)
+    if ratio < 1.0:  # modelo elipse: lo ceñido se mide contra la elipse, no contra un círculo
+        ajuste = float((np.abs(_residuo_elipse(pts, elipse)) < max(1.0, 0.012 * r)).sum()) / max(len(pts), 1)
+    else:
+        ajuste = _puntos_ajustados(pts, (cx, cy, r)) / max(len(pts), 1)
+    return Moneda(cx, cy, r, elipse, ratio, arco, contraste, g_in, g_out, sig, punt, alternativa, ajuste)
 
 
-def _detectar_monedas(gris_u8, gris_f, rng):
-    """Devuelve (monedas aceptadas, hay_ambiguedad)."""
+def _misma_moneda_mas_ajustada(m: Moneda, u: Moneda) -> bool:
+    """m y u son la misma moneda (centro y radio parecidos), puntúan parecido y m encaja más
+    ceñida. Con una sombra en el listel o una moneda inclinada, un círculo algo desviado "toca" más
+    puntos con la tolerancia amplia y puntuaba un poco más que el modelo bueno (p. ej. la elipse)."""
+    return (math.hypot(m.cx - u.cx, m.cy - u.cy) < 0.5 * max(m.r, u.r) and abs(m.r - u.r) < 0.15 * u.r
+            and m.puntuacion >= 0.85 * u.puntuacion and m.ajuste > u.ajuste + 0.05)
+
+
+def _gana(m: Moneda, u: Moneda) -> bool:
+    """¿m es mejor candidata que u? La más ceñida si son la misma moneda; si no, la mejor puntuada."""
+    if _misma_moneda_mas_ajustada(m, u):
+        return True
+    if _misma_moneda_mas_ajustada(u, m):
+        return False
+    return m.puntuacion > u.puntuacion
+
+
+def _amarillo_por_sectores(lab_f, m: Moneda, dentro, cuantil: float = 75) -> Optional[float]:
+    """Cuartil alto, entre 6 sectores de 30° de la mitad superior de la moneda, de la mediana del
+    amarillo (b - a) de los puntos con distancia relativa al centro en ``dentro`` (función de
+    dist/R -> máscara). Un dedo o una sombra en algún sector no cambian el resultado."""
+    h, w = lab_f.shape[:2]
+    x0, x1 = max(0, int(m.cx - m.r)), min(w, int(m.cx + m.r) + 1)
+    y0, y1 = max(0, int(m.cy - m.r)), min(h, int(m.cy) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    dist = np.hypot(xx - m.cx, yy - m.cy) / m.r
+    sector = (((np.degrees(np.arctan2(yy - m.cy, xx - m.cx)) % 360) - 180) // 30).astype(int)
+    amarillo = lab_f[y0:y1, x0:x1, 2] - lab_f[y0:y1, x0:x1, 1]
+    mascara = dentro(dist)
+    medianas = [np.median(amarillo[mascara & (sector == s)]) for s in range(6) if (mascara & (sector == s)).sum() >= 10]
+    return float(np.percentile(medianas, cuantil)) if medianas else None
+
+
+def _es_dorada(lab_f, m: Moneda) -> bool:
+    """Con 50 céntimos: ¿el círculo es una moneda (y no un agujero, un muelle o un dedo)? Dorado por
+    dentro, o al menos en el anillo: así una de 1 € pasa y luego se avisa de que no es de 50 cts.
+    Con la mediana de los sectores: un círculo demasiado grande que solo roza la moneda (moneda +
+    dedos) no pasa; una moneda con un dedo encima de algún sector, sí."""
+    for zona in (lambda d: d < 0.9, lambda d: (d > 0.75) & (d < 0.93)):
+        amarillo = _amarillo_por_sectores(lab_f, m, zona, cuantil=50)
+        if amarillo is not None and amarillo >= UMBRAL_DORADO_50C:
+            return True
+    return False
+
+
+def _detectar_monedas(gris_u8, gris_f, rng, filtro=None):
+    """Devuelve (monedas aceptadas, hay_ambiguedad). ``filtro(moneda) -> bool`` descarta antes de
+    contar monedas los círculos que no pueden serlo (p. ej. sin color de moneda)."""
     refinadas = []
     for cand in _candidatos(gris_u8):
         try:
             m = _refinar(gris_f, cand, rng)
         except (cv2.error, ValueError, ArithmeticError, np.linalg.LinAlgError):
             continue  # un candidato raro no debe tumbar la foto
-        if m is not None and m.contraste >= MIN_CONTRASTE_MONEDA:
+        if m is not None and m.contraste >= MIN_CONTRASTE_MONEDA and (filtro is None or filtro(m)):
             refinadas.append(m)
     refinadas.sort(key=lambda m: -m.puntuacion)
     if refinadas:  # las formas flojas no cuentan ni para la ambigüedad
@@ -440,9 +598,11 @@ def _detectar_monedas(gris_u8, gris_f, rng):
     corte_fuerte = max(MIN_PUNTUACION_MONEDA, 0.5 * refinadas[0].puntuacion) if refinadas else 0.0
     for m in refinadas:
         dup = False
-        for u in unicas:
+        for i, u in enumerate(unicas):
             dc = math.hypot(m.cx - u.cx, m.cy - u.cy)
             if dc < 0.5 * max(m.r, u.r):  # mismo objeto (o anillo interior concéntrico)
+                if _misma_moneda_mas_ajustada(m, u):
+                    unicas[i] = m
                 dup = True
                 break
             grande, peque = (u, m) if u.r >= m.r else (m, u)
@@ -506,8 +666,69 @@ def _mapa_moneda_goma(lab_f, m: Moneda):
     return np.clip(mapa, -60, 260), 200.0, 0.0
 
 
+def _patron_color(lab_f, m: Moneda, cuantil_anillo: float = 75) -> float:
+    """Amarillo del anillo (0,78-0,93 R) menos el del centro (< 0,55 R), en la mitad superior
+    de la moneda, que siempre se ve (la inferior la tapa la goma).
+
+    Por sectores de 30° y con el cuartil alto de cada zona: un dedo o una sombra que tapen
+    parte de la moneda (la piel es tan poco amarilla como la plata) no cambian el resultado."""
+    anillo = _amarillo_por_sectores(lab_f, m, lambda d: (d > 0.78) & (d < 0.93), cuantil_anillo)
+    centro = _amarillo_por_sectores(lab_f, m, lambda d: d < 0.55)
+    if anillo is None or centro is None:
+        return 0.0
+    return anillo - centro
+
+
+def _anillo_plateado_exterior(lab_f, m: Moneda) -> bool:
+    """¿El disco dorado es solo el centro de una moneda de 2 €? Entonces por fuera hay un anillo
+    menos amarillo que acaba en un borde claro -> oscuro a ~1,37 R (25,75 / 18,75 mm)."""
+    luz = np.ascontiguousarray(lab_f[..., 0])
+    pts, _s, _p = _bordes_radiales(luz, m.cx, m.cy, m.r, 1.15, 1.6)
+    if len(pts) == 0:
+        return False
+    dx, dy = pts[:, 0] - m.cx, pts[:, 1] - m.cy
+    ratio = np.hypot(dx, dy) / m.r
+    arriba = dy / np.maximum(np.hypot(dx, dy), 1e-9) < -0.25  # mitad superior (la de abajo la tapa la goma)
+    ang = np.arange(180) * (2 * math.pi / 180)  # mismos rayos que _bordes_radiales
+    en_borde = (arriba & (ratio > 1.30) & (ratio < 1.45)).sum()
+    if en_borde < 0.5 * (np.sin(ang) < -0.25).sum():
+        return False
+    h, w = lab_f.shape[:2]
+    x0, x1 = max(0, int(m.cx - 1.3 * m.r)), min(w, int(m.cx + 1.3 * m.r) + 1)
+    y0, y1 = max(0, int(m.cy - 1.3 * m.r)), min(h, int(m.cy) + 1)
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    dist = np.hypot(xx - m.cx, yy - m.cy) / m.r
+    amarillo = lab_f[y0:y1, x0:x1, 2] - lab_f[y0:y1, x0:x1, 1]
+    luz_zona = lab_f[y0:y1, x0:x1, 0]
+    en_anillo, en_disco = (dist > 1.08) & (dist < 1.28), dist < 0.9
+    if not (en_anillo.any() and en_disco.any()):
+        return False
+    # el anillo de una de 2 € es metal claro (tan luminoso como el oro); dedos o fondo, no
+    return bool(np.median(amarillo[en_anillo]) - np.median(amarillo[en_disco]) <= -UMBRAL_PATRON_BIMETALICA
+                and np.median(luz_zona[en_anillo]) >= 0.8 * np.median(luz_zona[en_disco]))
+
+
+def _comprobar_tipo_moneda(lab_f, m: Moneda, moneda: str, etiqueta: str) -> None:
+    """Rechaza la moneda si su color no cuadra con la indicada (p. ej. una de 2 €, cuyo centro
+    dorado se confunde con una moneda entera y da una profundidad falsa)."""
+    patron = _patron_color(lab_f, m)
+    plateada_en_el_centro = patron >= UMBRAL_PATRON_BIMETALICA
+    # anillo plateado = plateado en todos los sectores: con el más dorado, un dedo que tape casi
+    # todo el borde de arriba de una de 50 cts no la convierte en una de 2 €
+    anillo_plateado = _patron_color(lab_f, m, cuantil_anillo=100) <= -UMBRAL_PATRON_BIMETALICA
+    if anillo_plateado or (not plateada_en_el_centro and _anillo_plateado_exterior(lab_f, m)):
+        raise _ErrorFoto(f"{etiqueta}: parece una moneda de 2 € (anillo plateado). "
+                         "Usa una de 1 € o de 50 céntimos y repite la foto.")
+    if moneda == "1eur" and not plateada_en_el_centro:
+        raise _ErrorFoto(f"{etiqueta}: la moneda no parece de 1 € (no se ve el centro plateado). "
+                         "Si es de 50 céntimos, elige esa moneda; si es de 2 €, usa una de 1 € o de 50 céntimos.")
+    if moneda == "50cent" and plateada_en_el_centro:
+        raise _ErrorFoto(f"{etiqueta}: la moneda parece de 1 € (centro plateado), no de 50 céntimos. "
+                         "Elige la moneda de 1 €.")
+
+
 def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DIAMETRO_MONEDA_MM,
-                  lab_f=None, gris_real=None) -> Medida:
+                  lab_f=None, gris_real=None, moneda: Optional[str] = None) -> Medida:
     med = Medida(x=m.cx, moneda=m)
     px_mm = m.r / (diametro_mm / 2)
     h, w = gris_f.shape
@@ -535,6 +756,8 @@ def _medir_moneda(gris_f, m: Moneda, rng, etiqueta: str, diametro_mm: float = DI
         med.bajar("media", f"{etiqueta}: la foto está algo desenfocada.")
     if m.ratio_elipse < RATIO_ELIPSE_MEDIA:
         med.bajar("media", f"{etiqueta}: la moneda se ve algo inclinada.")
+    if moneda is not None and lab_f is not None:
+        _comprobar_tipo_moneda(lab_f, m, moneda, etiqueta)
 
     # Semiejes en vertical/horizontal para delimitar la búsqueda
     rv = _radio_en_direccion(m.elipse, 0.0, 1.0)
@@ -725,15 +948,20 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
     # - amarillo: moneda dorada frente a goma gris clara, piel, uñas o pared.
     # Gana el canal con la moneda mejor puntuada; el número de monedas y la ambigüedad
     # se juzgan en ese canal (no se elige un canal por "ver menos monedas").
-    mejor = None  # (puntuación, monedas, ambigua, canal_f)
+    lab_f = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), SIGMA_SUAVIZADO_PX)
+    # con 50 céntimos, los círculos que no son dorados por dentro (agujeros del tapacubos, muelles,
+    # nudillos) no cuentan como monedas: antes daban "varias monedas" o se medía el que no era
+    filtro = (lambda m: _es_dorada(lab_f, m)) if moneda == "50cent" else None
+    mejor = None  # (mejor moneda, monedas, ambigua, canal_f)
     for canal_u8, canal in _canales(img, gris):
         canal_f = cv2.GaussianBlur(canal, (0, 0), SIGMA_SUAVIZADO_PX)
         rng = np.random.default_rng(0)  # determinista: mismas fotos -> mismo resultado
-        mon, amb = _detectar_monedas(canal_u8, canal_f, rng)
-        if mon and (mejor is None or max(m.puntuacion for m in mon) > mejor[0]):
-            mejor = (max(m.puntuacion for m in mon), mon, amb, canal_f)
+        mon, amb = _detectar_monedas(canal_u8, canal_f, rng, filtro)
+        if mon:
+            top = max(mon, key=lambda m: m.puntuacion)
+            if mejor is None or _gana(top, mejor[0]):
+                mejor = (top, mon, amb, canal_f)
     monedas, ambigua, gris_f = (mejor[1], mejor[2], mejor[3]) if mejor else ([], False, None)
-    lab_f = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), SIGMA_SUAVIZADO_PX)
     rng = np.random.default_rng(0)
 
     if not monedas:
@@ -754,7 +982,7 @@ def medir_foto(ruta, etiqueta: str = "Foto", max_monedas: int = 1,
     for m in sorted(monedas, key=lambda m: m.cx):
         try:
             medidas.append(_medir_moneda(gris_f, m, rng, etiqueta, datos_moneda["diametro_mm"],
-                                         lab_f=lab_f, gris_real=gris))
+                                         lab_f=lab_f, gris_real=gris, moneda=moneda))
         except _ErrorFoto as e:
             medidas.append(Medida(error=str(e), x=m.cx, moneda=m, confianza="baja"))
     return medidas, None

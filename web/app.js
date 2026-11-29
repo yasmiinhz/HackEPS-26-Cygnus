@@ -12,6 +12,10 @@
 const params = new URLSearchParams(location.search);
 const API = (params.get('api') || '').replace(/\/$/, '');
 let MOCK = params.has('mock');
+if (params.has('token')) {  // ya lo recuerda una cookie: que no se quede en la barra ni en el historial
+  params.delete('token');
+  history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : ''));
+}
 
 const POSICIONES = ['DI', 'DD', 'TI', 'TD'];
 const NOMBRE_POS = { DI: 'Delantero izquierdo', DD: 'Delantero derecho', TI: 'Trasero izquierdo', TD: 'Trasero derecho' };
@@ -315,8 +319,10 @@ const RATIO_MONEDA = 0.2;        // bandas: radio del círculo de la moneda / an
 const BORDE_BANDA = 0.45;        // bandas: la goma tapa la moneda a 0,45 radios bajo su centro (≈ 6 mm de dibujo)
 const INSTR = {
   flanco: 'De frente a la rueda: el neumático en el círculo amarillo y la llanta en el blanco.',
-  banda: 'Moneda de 1 € de canto en la ranura. La moneda en el círculo amarillo y el borde del neumático en la línea blanca, de frente.',
+  banda: 'Moneda de {moneda} de canto en la ranura. La moneda en el círculo amarillo y el borde del neumático en la línea blanca, de frente.',
 };
+// Nombre de la moneda elegida en el paso Bandas (selector #in-moneda)
+const nombreMoneda = () => ($('#in-moneda')?.value === '1eur' ? '1 €' : '50 céntimos');
 
 // modo: 'flanco' (círculo de la rueda, con bloqueo) o 'banda' (círculo de la moneda, foto de lo que se ve)
 const cam = { stream: null, circ: null, resolver: null, pos: null, modo: 'flanco', nombre: '', bucle: null, seguidos: 0, listo: false, incl: null, ctx: null };
@@ -530,7 +536,8 @@ async function abrirCamaraFoto({ pos, modo, titulo, nombre }) {
   const bloquear = modo === 'flanco' && BLOQUEO;
   Object.assign(cam, { pos, modo, nombre, seguidos: 0, listo: !bloquear, incl: null });
   $('#cam-titulo').textContent = titulo;
-  $('#cam-instr').textContent = INSTR[modo];
+  $('#cam-instr').textContent = INSTR[modo].replace('{moneda}', nombreMoneda());
+  $('#cam-txt-moneda').textContent = `Moneda ${nombreMoneda()}`;
   $('#cam-video').srcObject = cam.stream;
   $('#cam-disparo').disabled = bloquear;
   $('#cam-detectado').style.display = 'none';
@@ -709,6 +716,8 @@ function pintarSemaforo(card) {
   $('.semaforo', card).innerHTML = min == null ? '' : `Mínima ${min.toFixed(1)} mm · ${chip(estadoSemaforo(min))}`;
 }
 
+const remedir = [];  // al cambiar la moneda se vuelven a medir las bandas ya medidas
+
 function montarBandas() {
   const cont = $('#bandas');
   POSICIONES.forEach(pos => {
@@ -721,11 +730,16 @@ function montarBandas() {
       if (!orden.length) return;
       setEstado(card, `Midiendo (${orden.length}/3 fotos)…`, 'busy');
       const fd = new FormData(); orden.forEach(z => fd.append('fotos', fotos[z], `${z}_${fotos[z].name}`));
+      fd.append('moneda', $('#in-moneda').value);
       try {
         const n3 = await api('POST', `/inspeccion/${state.id}/banda/${pos}`, fd);
         state.neumaticos[pos].n3 = n3;
         ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = n3.profundidad_mm?.[z] ?? ''; });
-        if (n3.errores?.length) { setEstado(card, n3.errores[0], 'busy'); reproducirCola(['14_repetir']); }
+        const hayMedidas = Object.values(n3.profundidad_mm ?? {}).some(v => v != null);
+        // Con confianza baja el informe no usa la medida automática: hay que confirmarla a mano
+        if (n3.confianza === 'baja' && hayMedidas)
+          setEstado(card, `${n3.errores?.[0] ?? 'Medida poco fiable'} · Compruébala con el profundímetro y pulsa «Guardar corrección»`, 'err');
+        else if (n3.errores?.length) { setEstado(card, n3.errores[0], 'busy'); reproducirCola(['14_repetir']); }
         else setEstado(card, `Medido (confianza ${n3.confianza ?? '?'})`, 'ok');
       } catch (e) {
         setEstado(card, 'Error: mide a mano', 'err');
@@ -734,6 +748,8 @@ function montarBandas() {
       pintarSemaforo(card);
     };
     const accion = $('.accion', card);
+    // Por el botón: así se bloquea mientras mide y no se lanzan dos mediciones a la vez
+    remedir.push(() => { if (state.neumaticos[pos].n3 && !accion.disabled) accion.click(); });
     $$('.slot', card).forEach(slot => crearSlot(slot, f => {
       if (f) fotos[slot.dataset.zona] = f; else delete fotos[slot.dataset.zona];
       const n = Object.keys(fotos).length;
@@ -773,6 +789,7 @@ function montarBandas() {
     });
     cont.appendChild(card);
   });
+  $('#in-moneda').addEventListener('change', () => remedir.forEach(f => f()));
 }
 
 /* ---------------- 4 · Vuelta 360 guiada (N5) ---------------- */
@@ -1020,6 +1037,12 @@ async function cargarInforme() {
         </form>` : ''}
       ${state.ficha ? `<p class="muted">Ficha de carrocería: ${state.ficha.danos.length} desperfecto(s) registrados.</p>` : ''}
       ${seg != null ? `<p class="tiempo">Tiempo de inspección: <b>${mmss(seg)}</b> ${seg <= LIMITE_SEG ? '✓ menos de 3 min' : '· más de 3 min'}</p>` : ''}`;
+    if (inf.errores?.length) {  // notas técnicas: para recepción, no salen en el informe del cliente
+      const notas = document.createElement('details');
+      notas.innerHTML = `<summary class="muted">Notas para recepción (${inf.errores.length})</summary><ul></ul>`;
+      inf.errores.forEach(e => { const li = document.createElement('li'); li.textContent = e; $('ul', notas).appendChild(li); });
+      cont.appendChild(notas);
+    }
     $('#form-correo')?.addEventListener('submit', enviarCorreo);
   } catch (e) {
     cont.innerHTML = `<p class="state err">No se pudo generar el informe: ${e.message}</p>`;

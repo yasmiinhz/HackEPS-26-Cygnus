@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 DIAMETRO_MM = 23.25
-DIAMETROS_MM = {"1eur": 23.25, "50cent": 24.25}
+DIAMETROS_MM = {"1eur": 23.25, "50cent": 24.25, "2eur": 25.75}
 
 
 def _textura(h, w, base, rng, amp=10.0):
@@ -63,8 +63,13 @@ def generar(
             # moneda: anillo dorado + centro plateado, con relieve y degradado de luz
             dist = np.sqrt(((xx - cx) / r) ** 2 + ((yy - cy) / ry) ** 2)
             disco = dist <= 1.0
-            # 1 €: centro plateado; 50 céntimos: toda dorada (oro nórdico)
-            centro = (dist <= 16.25 / 23.25) if moneda == "1eur" else np.zeros_like(disco)
+            # 1 €: centro plateado; 50 céntimos: toda dorada (oro nórdico); 2 €: anillo plateado
+            if moneda == "1eur":
+                centro = dist <= 16.25 / 23.25
+            elif moneda == "2eur":
+                centro = dist > 18.75 / 25.75  # aquí "centro" = zona plateada
+            else:
+                centro = np.zeros_like(disco)
             luz = 1.0 - 0.25 * ((yy - (cy - ry)) / (2 * ry))
             relieve = 1 - 0.12 * (rng.random((alto, ancho)) < 0.01)
             relieve = cv2.GaussianBlur(relieve.astype(np.float32), (0, 0), 1.5)

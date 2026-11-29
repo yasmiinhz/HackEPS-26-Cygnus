@@ -19,7 +19,8 @@ son correcciones manuales de la app y mandan sobre lo calculado.
 
 Devuelve el JSON del N4 (``InformeN4``). Las decisiones (estado, avisos y
 recomendación) las toman reglas fijas, sin IA. Si falta un dato, va a ``None``
-y el motivo se anota en ``errores``: nunca se inventa.
+y el motivo se anota en ``errores``: nunca se inventa. Una banda del N3 con
+confianza "baja" no se usa (hay que confirmarla a mano).
 
 Uso desde consola:
     python -m core.n4_informe entrada.json --salida informes/
@@ -264,9 +265,14 @@ def generar_n4(neumaticos: Any, matricula: Optional[str] = None, hoy: Optional[d
         if banda:
             try:
                 n3 = ResultadoN3(**{"id": f"neum_{pos}", **banda})
-                minima = n3.minima_mm
-                zonas = n3.profundidad_mm.model_dump()
                 errores += [f"{pos} (banda): {e}" for e in n3.errores]
+                if n3.confianza == "baja":  # no se afirma un estado con una medida poco fiable
+                    if not datos.get("profundidad_mm") and datos.get("minima_mm") is None:
+                        errores.append(f"{pos} (banda): medida automática poco fiable (confianza baja), "
+                                       "no se usa: compruébala con el profundímetro y corrígela a mano")
+                else:
+                    minima = n3.minima_mm
+                    zonas = n3.profundidad_mm.model_dump()
             except ValidationError as exc:
                 errores.append(f"{pos} (banda): datos no válidos ({exc.error_count()} errores)")
 
@@ -277,6 +283,7 @@ def generar_n4(neumaticos: Any, matricula: Optional[str] = None, hoy: Optional[d
         if datos.get("profundidad_mm"):
             try:
                 zonas = Profundidades(**_a_dict(datos["profundidad_mm"])).model_dump()
+                minima = None  # la mínima sale de las zonas corregidas, no de la del N3
             except ValidationError as exc:
                 errores.append(f"{pos}: profundidad por zonas no válida ({exc.error_count()} errores)")
         if datos.get("minima_mm") is not None:
