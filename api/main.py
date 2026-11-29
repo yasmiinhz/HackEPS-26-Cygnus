@@ -60,6 +60,15 @@ app = FastAPI(title="Rodi Vision")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+@app.middleware("http")
+async def _sin_cache_web(request, call_next):
+    """Que el móvil no se quede con una versión vieja de la app (HTML/JS/CSS): revalida siempre."""
+    respuesta = await call_next(request)
+    if request.url.path == "/" or request.url.path.endswith((".html", ".js", ".css")):
+        respuesta.headers["Cache-Control"] = "no-cache"
+    return respuesta
+
+
 # ---------------------------------------------------------------------------
 # Estado en memoria
 # ---------------------------------------------------------------------------
