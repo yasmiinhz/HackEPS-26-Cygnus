@@ -461,12 +461,12 @@ def informe(id_inspeccion: str, pdf: bool = True):
 
 class EnvioCorreo(BaseModel):
     email: str
-    mostrar: bool = False  # True: abre el borrador en Outlook en vez de enviarlo
+    mostrar: bool = False  # True: borrador (Outlook) o .eml (SMTP), sin enviar
 
 
 @app.post("/inspeccion/{id_inspeccion}/informe/enviar")
 def enviar_informe(id_inspeccion: str, datos: EnvioCorreo):
-    """Manda el informe en PDF al cliente por Outlook (win32com)."""
+    """Manda el informe en PDF al cliente por SMTP (si hay SMTP_USER en el .env) o por Outlook."""
     insp = _inspeccion(id_inspeccion)
     if "@" not in datos.email:
         raise HTTPException(422, "Correo no válido")
@@ -479,7 +479,7 @@ def enviar_informe(id_inspeccion: str, datos: EnvioCorreo):
 
     enviar = _funcion("core.envio_correo", "enviar_informe")
     if enviar is None:
-        raise HTTPException(501, "Envío por correo no disponible (falta core/envio_correo.py o pywin32)")
+        raise HTTPException(501, "Envío por correo no disponible (falta core/envio_correo.py)")
     try:
         r = enviar(datos.email, candidatos[0], matricula=insp.matricula,
                    recomendacion=(insp.informe or {}).get("recomendacion"),
