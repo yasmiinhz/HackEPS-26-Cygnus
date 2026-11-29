@@ -175,8 +175,10 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...), gui
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            if guia == "circulo":
-                lectura = analizar_n2(str(ruta), circulo=(0.5, 0.5, 0.5))
+            if guia and guia.startswith("circulo"):
+                # "circulo" o "circulo:<radio>": radio de la rueda en fracción del lado de la foto recortada
+                radio = float(guia.split(":", 1)[1]) if ":" in guia else 0.5
+                lectura = analizar_n2(str(ruta), circulo=(0.5, 0.5, radio))
             else:
                 lectura = analizar_n2(str(ruta))
             # La lectura de N2 se revalida con el parser de N1: DOT como texto, carga doble,
