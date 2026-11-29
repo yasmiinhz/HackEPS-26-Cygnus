@@ -318,8 +318,10 @@ def analizar_n2(ruta_img, cliente=None, circulo=None):
 
     dot, err = _parsear_dot(dot_txt)
     if err:
-        if dot is None and "INSIDE" in (r.get("texto_leido") or "").upper():
-            err = "fecha DOT no visible: es el flanco interior (INSIDE), fotografiar el exterior"
+        if dot is None:
+            err = "DOT: necesaria revisión manual"
+            if "INSIDE" in (r.get("texto_leido") or "").upper():
+                err += " (es el flanco interior: la fecha está en el exterior)"
         errores.append(err)
         if dot is None:
             confianza["dot"] = "baja"

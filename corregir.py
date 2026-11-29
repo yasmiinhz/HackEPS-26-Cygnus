@@ -176,7 +176,8 @@ def combinar_n2_n1(r2: dict, id_: str) -> dict:
     """Pasa la lectura de N2 por el parser de N1 y la devuelve como ResultadoN2."""
     r1 = analizar_n1(texto_desde_n2(r2), id=id_)
     errores = list(r2.get("errores") or [])
-    errores += [e for e in r1["errores"] if e not in errores]
+    dot_avisado = any(e.startswith("DOT") for e in errores)
+    errores += [e for e in r1["errores"] if e not in errores and not (dot_avisado and e.startswith("DOT"))]
     datos = {k: v for k, v in r1.items() if k not in ("nivel", "errores")}
     return ResultadoN2(
         **datos,
