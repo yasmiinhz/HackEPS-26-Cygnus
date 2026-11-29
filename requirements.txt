@@ -22,6 +22,8 @@ pillow-heif             # fotos HEIC del iPhone
 # Informes (N4, N5)
 jinja2
 playwright              # HTML -> PDF
+pywin32; sys_platform == "win32"   # enviar el informe por correo con Outlook
 
 # Tests
 pytest
+certifi

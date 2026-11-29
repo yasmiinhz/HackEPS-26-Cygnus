@@ -60,6 +60,15 @@ app = FastAPI(title="Rodi Vision")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+@app.middleware("http")
+async def _sin_cache_web(request, call_next):
+    """Que el móvil no se quede con una versión vieja de la app (HTML/JS/CSS): revalida siempre."""
+    respuesta = await call_next(request)
+    if request.url.path == "/" or request.url.path.endswith((".html", ".js", ".css")):
+        respuesta.headers["Cache-Control"] = "no-cache"
+    return respuesta
+
+
 # ---------------------------------------------------------------------------
 # Estado en memoria
 # ---------------------------------------------------------------------------
@@ -76,6 +85,7 @@ class Inspeccion(BaseModel):
     matricula: str
     neumaticos: dict[str, Neumatico]
     ficha: Optional[FichaN5] = None
+    informe: Optional[dict] = None
 
 
 INSPECCIONES: dict[str, Inspeccion] = {}
@@ -156,7 +166,8 @@ def crear_inspeccion(datos: NuevaInspeccion):
 
 
 @app.post("/inspeccion/{id_inspeccion}/flanco/{pos}", response_model=ResultadoN2)
-def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
+def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...), guia: Optional[str] = Form(None)):
+    """guia="circulo": la foto viene recortada de la cámara con guía, con la rueda inscrita en ella."""
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     ruta = _guardar(foto, SUBIDAS / id_inspeccion, f"flanco_{pos}")
     analizar_n2 = _funcion("vision.n2_flanco", "analizar_n2")
@@ -164,7 +175,12 @@ def subir_flanco(id_inspeccion: str, pos: str, foto: UploadFile = File(...)):
         resultado = ResultadoN2(id=f"flanco_{pos}", errores=["N2 aún no implementado: introduce los datos a mano"])
     else:
         try:
-            lectura = analizar_n2(str(ruta))
+            if guia and guia.startswith("circulo"):
+                # "circulo" o "circulo:<radio>": radio de la rueda en fracción del lado de la foto recortada
+                radio = float(guia.split(":", 1)[1]) if ":" in guia else 0.5
+                lectura = analizar_n2(str(ruta), circulo=(0.5, 0.5, radio))
+            else:
+                lectura = analizar_n2(str(ruta))
             # La lectura de N2 se revalida con el parser de N1: DOT como texto, carga doble,
             # una sola confianza... Si no está, se intenta tal cual.
             combinar = _funcion("corregir", "combinar_n2_n1")
@@ -183,18 +199,46 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     if not 1 <= len(fotos) <= 3:
         raise HTTPException(422, "Hay que enviar de 1 a 3 fotos de la banda")
-    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{i + 1}")) for i, f in enumerate(fotos)]
+    # La app manda cada foto como "interior_xxx.jpg", "centro_xxx.jpg"...: así el N3 sabe la zona
+    # de cada una aunque falte alguna (sin esto, 2 fotos = interior y exterior, 1 foto = centro).
+    zonas = [next((z for z in ("interior", "centro", "exterior") if (f.filename or "").lower().startswith(z)), None)
+             for f in fotos]
+    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{zonas[i] or i + 1}")) for i, f in enumerate(fotos)]
     analizar_n3 = _funcion("vision.n3_dibujo", "analizar_n3")
     if analizar_n3 is None:
         resultado = ResultadoN3(id=f"neum_{pos}", errores=["N3 aún no implementado: mide a mano con el profundímetro"])
     else:
         try:
-            resultado = _como(ResultadoN3, analizar_n3(rutas))
+            if all(zonas):
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", zonas=zonas))
+            else:
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}"))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
     insp.neumaticos[pos].n3 = resultado
     return resultado
+
+
+@app.delete("/inspeccion/{id_inspeccion}/flanco/{pos}")
+def borrar_flanco(id_inspeccion: str, pos: str):
+    """Descartar la foto del flanco: borra la lectura y las correcciones de medida y DOT."""
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    n = insp.neumaticos[pos]
+    n.n2 = None
+    n.manual.pop("medida", None)
+    n.manual.pop("dot", None)
+    return {"posicion": pos, "ok": True}
+
+
+@app.delete("/inspeccion/{id_inspeccion}/banda/{pos}")
+def borrar_banda(id_inspeccion: str, pos: str):
+    """Descartar las fotos de la banda: borra la medición y la corrección de profundidad."""
+    insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
+    n = insp.neumaticos[pos]
+    n.n3 = None
+    n.manual.pop("profundidad_mm", None)
+    return {"posicion": pos, "ok": True}
 
 
 @app.put("/inspeccion/{id_inspeccion}/neumatico/{pos}")
@@ -381,7 +425,42 @@ def informe(id_inspeccion: str, pdf: bool = True):
             print(f"[N4] PDF no disponible ({e}); se sirve el HTML", flush=True)
             ruta = guardar_informe(informe_dict, carpeta, pdf=False, **contexto)
         informe_dict["informe_url"] = f"/informes/{id_inspeccion}/{ruta.name}"
+    insp.informe = informe_dict
     return informe_dict
+
+
+class EnvioCorreo(BaseModel):
+    email: str
+    mostrar: bool = False  # True: abre el borrador en Outlook en vez de enviarlo
+
+
+@app.post("/inspeccion/{id_inspeccion}/informe/enviar")
+def enviar_informe(id_inspeccion: str, datos: EnvioCorreo):
+    """Manda el informe en PDF al cliente por Outlook (win32com)."""
+    insp = _inspeccion(id_inspeccion)
+    if "@" not in datos.email:
+        raise HTTPException(422, "Correo no válido")
+    if insp.informe is None:
+        informe(id_inspeccion)  # todavía no se había generado
+    carpeta = INFORMES / id_inspeccion
+    candidatos = sorted(carpeta.glob("*.pdf")) or sorted(carpeta.glob("*.html"))
+    if not candidatos:
+        raise HTTPException(409, "No hay informe generado para esta inspección")
+
+    enviar = _funcion("core.envio_correo", "enviar_informe")
+    if enviar is None:
+        raise HTTPException(501, "Envío por correo no disponible (falta core/envio_correo.py o pywin32)")
+    try:
+        r = enviar(datos.email, candidatos[0], matricula=insp.matricula,
+                   recomendacion=(insp.informe or {}).get("recomendacion"),
+                   desperfectos=len(insp.ficha.danos) if insp.ficha else None,
+                   mostrar=datos.mostrar)
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"No se pudo enviar el correo: {type(e).__name__}: {e}")
+    return {"estado": r.estado, "enviado": r.estado == "enviado", "email": datos.email,
+            "adjunto": r.adjunto.name, "remitente": r.remitente, "aviso": r.aviso,
+            "segundos": round(r.segundos, 1)}
 
 
 # ---------------------------------------------------------------------------
