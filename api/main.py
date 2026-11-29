@@ -60,6 +60,15 @@ app = FastAPI(title="Rodi Vision")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
+@app.middleware("http")
+async def _sin_cache_web(request, call_next):
+    """Que el móvil no se quede con una versión vieja de la app (HTML/JS/CSS): revalida siempre."""
+    respuesta = await call_next(request)
+    if request.url.path == "/" or request.url.path.endswith((".html", ".js", ".css")):
+        respuesta.headers["Cache-Control"] = "no-cache"
+    return respuesta
+
+
 # ---------------------------------------------------------------------------
 # Estado en memoria
 # ---------------------------------------------------------------------------
@@ -76,6 +85,7 @@ class Inspeccion(BaseModel):
     matricula: str
     neumaticos: dict[str, Neumatico]
     ficha: Optional[FichaN5] = None
+    informe: Optional[dict] = None
 
 
 INSPECCIONES: dict[str, Inspeccion] = {}
@@ -187,13 +197,20 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     if not 1 <= len(fotos) <= 3:
         raise HTTPException(422, "Hay que enviar de 1 a 3 fotos de la banda")
-    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{i + 1}")) for i, f in enumerate(fotos)]
+    # La app manda cada foto como "interior_xxx.jpg", "centro_xxx.jpg"...: así el N3 sabe la zona
+    # de cada una aunque falte alguna (sin esto, 2 fotos = interior y exterior, 1 foto = centro).
+    zonas = [next((z for z in ("interior", "centro", "exterior") if (f.filename or "").lower().startswith(z)), None)
+             for f in fotos]
+    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{zonas[i] or i + 1}")) for i, f in enumerate(fotos)]
     analizar_n3 = _funcion("vision.n3_dibujo", "analizar_n3")
     if analizar_n3 is None:
         resultado = ResultadoN3(id=f"neum_{pos}", errores=["N3 aún no implementado: mide a mano con el profundímetro"])
     else:
         try:
-            resultado = _como(ResultadoN3, analizar_n3(rutas))
+            if all(zonas):
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", zonas=zonas))
+            else:
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}"))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
@@ -231,6 +248,29 @@ def corregir_neumatico(id_inspeccion: str, pos: str, correccion: dict):
         permitidos["profundidad_mm"] = Profundidades(**(permitidos["profundidad_mm"] or {})).model_dump()
     insp.neumaticos[pos].manual.update(permitidos)
     return {"posicion": pos, "manual": insp.neumaticos[pos].manual}
+
+
+class CambioMatricula(BaseModel):
+    matricula: str
+
+
+@app.put("/inspeccion/{id_inspeccion}/matricula")
+def cambiar_matricula(id_inspeccion: str, datos: CambioMatricula):
+    """El recepcionista confirma la matrícula buena (p. ej. si la del vídeo no coincide con la tecleada).
+    Se actualiza en la inspección y en la ficha del N5; la ficha se vuelve a pintar sin llamar a Gemini."""
+    insp = _inspeccion(id_inspeccion)
+    insp.matricula = datos.matricula.strip().upper()
+    if insp.ficha is not None:
+        insp.ficha.vehiculo.matricula = insp.matricula
+        generar_ficha = _funcion("vision.n5_ficha", "generar_ficha")
+        video = next(iter(sorted((SUBIDAS / id_inspeccion).glob("video360.*"))), None)
+        if generar_ficha is not None and video is not None:
+            try:  # las cajas ya están calculadas: localizar=None no hace ninguna llamada
+                generar_ficha(video, insp.ficha, carpeta=FICHAS / id_inspeccion, localizar=None)
+                insp.ficha.ficha_url = f"/fichas/{id_inspeccion}/ficha.html"
+            except Exception:
+                traceback.print_exc()
+    return {"matricula": insp.matricula, "ficha_url": insp.ficha.ficha_url if insp.ficha else None}
 
 
 @app.post("/inspeccion/{id_inspeccion}/video360", response_model=FichaN5)
@@ -383,7 +423,42 @@ def informe(id_inspeccion: str, pdf: bool = True):
             print(f"[N4] PDF no disponible ({e}); se sirve el HTML", flush=True)
             ruta = guardar_informe(informe_dict, carpeta, pdf=False, **contexto)
         informe_dict["informe_url"] = f"/informes/{id_inspeccion}/{ruta.name}"
+    insp.informe = informe_dict
     return informe_dict
+
+
+class EnvioCorreo(BaseModel):
+    email: str
+    mostrar: bool = False  # True: abre el borrador en Outlook en vez de enviarlo
+
+
+@app.post("/inspeccion/{id_inspeccion}/informe/enviar")
+def enviar_informe(id_inspeccion: str, datos: EnvioCorreo):
+    """Manda el informe en PDF al cliente por Outlook (win32com)."""
+    insp = _inspeccion(id_inspeccion)
+    if "@" not in datos.email:
+        raise HTTPException(422, "Correo no válido")
+    if insp.informe is None:
+        informe(id_inspeccion)  # todavía no se había generado
+    carpeta = INFORMES / id_inspeccion
+    candidatos = sorted(carpeta.glob("*.pdf")) or sorted(carpeta.glob("*.html"))
+    if not candidatos:
+        raise HTTPException(409, "No hay informe generado para esta inspección")
+
+    enviar = _funcion("core.envio_correo", "enviar_informe")
+    if enviar is None:
+        raise HTTPException(501, "Envío por correo no disponible (falta core/envio_correo.py o pywin32)")
+    try:
+        r = enviar(datos.email, candidatos[0], matricula=insp.matricula,
+                   recomendacion=(insp.informe or {}).get("recomendacion"),
+                   desperfectos=len(insp.ficha.danos) if insp.ficha else None,
+                   mostrar=datos.mostrar)
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"No se pudo enviar el correo: {type(e).__name__}: {e}")
+    return {"estado": r.estado, "enviado": r.estado == "enviado", "email": datos.email,
+            "adjunto": r.adjunto.name, "remitente": r.remitente, "aviso": r.aviso,
+            "segundos": round(r.segundos, 1)}
 
 
 # ---------------------------------------------------------------------------

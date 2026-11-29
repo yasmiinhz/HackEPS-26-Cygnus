@@ -7,6 +7,7 @@
   <title>Rodi Vision</title>
   <link rel="stylesheet" href="styles.css?v=0448">
   <link rel="stylesheet" href="camara.css?v=0448">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <header class="topbar">
@@ -52,7 +53,10 @@
       <h1>Bandas</h1>
       <p class="muted" id="protocolo-n3">Una foto por zona (interior, centro y exterior). Mete una moneda de 1 € <b>de canto</b> hasta el fondo de la ranura y haz la foto <b>de frente a la cara de la moneda</b>, a la altura de la banda, con buena luz y sin reflejos. La moneda debe ocupar al menos 1/5 del ancho de la foto.</p>
       <div id="bandas" class="cards"></div>
-      <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
+      <div class="row nav">
+        <button class="btn atras" data-goto="2">← Atrás</button>
+        <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
+      </div>
     </section>
 
     <!-- 4 · Vídeo 360 -->
@@ -99,15 +103,22 @@
         <input id="in-video" type="file" accept="video/*,.mov,.mp4">
       </label>
 
+      <div id="aviso-matricula" class="card aviso" hidden></div>
       <div id="danos" class="cards"></div>
-      <button class="btn primary" data-goto="5">Siguiente: informe</button>
+      <div class="row nav">
+        <button class="btn atras" data-goto="3">← Atrás</button>
+        <button class="btn primary" data-goto="5">Siguiente: informe</button>
+      </div>
     </section>
 
     <!-- 5 · Informe -->
     <section id="screen-5" class="screen" hidden>
       <h1>Informe</h1>
+      <div id="checklist" class="card checklist"></div>
+      <button id="btn-generar" class="btn primary" disabled>Generar informe</button>
       <div id="informe"></div>
       <div class="row">
+        <button class="btn atras" data-goto="4">← Atrás</button>
         <button id="btn-nueva" class="btn">Nueva inspección</button>
       </div>
     </section>
@@ -120,6 +131,38 @@
     <div class="cam-botones">
       <button id="cam-cancelar" class="btn">Cancelar</button>
       <button id="cam-disparar" class="btn primary">Hacer foto</button>
+  <!-- Cámara con plantilla circular para el flanco (N2) -->
+  <div id="cam" class="cam" hidden>
+    <video id="cam-video" playsinline muted autoplay></video>
+    <svg id="cam-guia" class="cam-guia" aria-hidden="true">
+      <defs>
+        <mask id="cam-mascara">
+          <rect width="100%" height="100%" fill="#fff"/>
+          <circle id="cam-hueco" fill="#000"/>
+        </mask>
+      </defs>
+      <rect width="100%" height="100%" class="cam-fuera" mask="url(#cam-mascara)"/>
+      <!-- Bandas: el neumático (arco grande, visto de lado) y la moneda saliendo de la ranura -->
+      <circle id="cam-banda-rueda" class="cam-banda-rueda"/>
+      <text id="cam-txt-rueda" class="cam-txt" text-anchor="middle">Neumático</text>
+      <text id="cam-txt-moneda" class="cam-txt" text-anchor="middle">Moneda 1 €</text>
+      <circle id="cam-neumatico" class="cam-neumatico"/>
+      <circle id="cam-llanta" class="cam-llanta"/>
+      <path id="cam-cruz" class="cam-cruz"/>
+      <circle id="cam-detectado" class="cam-detectado" style="display:none"/>
+    </svg>
+    <div class="cam-top">
+      <b id="cam-titulo">Flanco</b>
+      <span id="cam-nivel" class="cam-nivel" hidden></span>
+    </div>
+    <div class="cam-bottom">
+      <div id="cam-instr" class="cam-instr">De frente a la rueda: el neumático en el círculo amarillo y la llanta en el blanco.</div>
+      <div id="cam-estado" class="cam-estado">Esperando a la cámara…</div>
+      <div class="cam-botones">
+        <button id="cam-cerrar" class="btn small">Cancelar</button>
+        <button id="cam-disparo" class="cam-disparo" aria-label="Hacer foto" disabled></button>
+        <span></span>
+      </div>
     </div>
   </div>
 
@@ -131,6 +174,14 @@
         <label class="btn small"><input type="file" accept="image/*" hidden>Subir foto</label>
       </div>
       <button class="btn small descartar" hidden>Descartar foto</button>
+      <div class="slot" data-etiqueta="Flanco">
+        <div class="elegir">
+          <button class="btn small foto" type="button">Hacer foto</button>
+          <label class="galeria"><input type="file" accept="image/*" hidden>o elegir de la galería</label>
+        </div>
+        <div class="preview" hidden><img alt="Foto del flanco"><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+      </div>
+      <button class="btn small accion" type="button" hidden>Leer flanco</button>
       <div class="data" hidden>
         <label class="field"><span>Medida</span><input name="medida" placeholder="205/55 R16 91V"></label>
         <label class="field"><span>DOT (semana y año)</span><input name="dot" placeholder="3423" inputmode="numeric"></label>
@@ -143,11 +194,30 @@
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin fotos</span></header>
       <div class="zonas-foto">
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="interior" hidden>Interior</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="centro" hidden>Centro</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="exterior" hidden>Exterior</label>
+        <div class="slot" data-zona="interior" data-etiqueta="Interior">
+          <div class="elegir">
+            <button class="btn small foto" type="button">Interior</button>
+            <label class="galeria"><input type="file" accept="image/*" hidden>galería</label>
+          </div>
+          <div class="preview" hidden><img alt="Foto interior"><span class="cap">Interior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
+        <div class="slot" data-zona="centro" data-etiqueta="Centro">
+          <div class="elegir">
+            <button class="btn small foto" type="button">Centro</button>
+            <label class="galeria"><input type="file" accept="image/*" hidden>galería</label>
+          </div>
+          <div class="preview" hidden><img alt="Foto centro"><span class="cap">Centro</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
+        <div class="slot" data-zona="exterior" data-etiqueta="Exterior">
+          <div class="elegir">
+            <button class="btn small foto" type="button">Exterior</button>
+            <label class="galeria"><input type="file" accept="image/*" hidden>galería</label>
+          </div>
+          <div class="preview" hidden><img alt="Foto exterior"><span class="cap">Exterior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
       </div>
       <button class="btn small descartar" hidden>Descartar fotos</button>
+      <button class="btn small accion" type="button" hidden>Medir profundidad</button>
       <div class="data" hidden>
         <div class="zones">
           <label class="field"><span>Interior (mm)</span><input name="interior" inputmode="decimal"></label>
@@ -161,5 +231,7 @@
   </template>
 
   <script src="app.js?v=0448"></script>
+  <div id="visor" class="visor" hidden><img alt="Foto ampliada"><span class="cerrar">Toca para cerrar</span></div>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
