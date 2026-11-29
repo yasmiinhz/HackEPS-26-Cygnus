@@ -30,6 +30,77 @@ const TRAMOS = [
   { id: 'esquina_delantera_dcha',seg: 4, x: 86, y: 14,  txt: 'Termina en la esquina delantera. ¡Ya casi!' },
 ];
 
+// Guía por voz de la vuelta 360: audios pregenerados (tools/generar_voz.py) y, si falta alguno, la voz del navegador
+const voz = new Audio();
+const FRASES = {};
+fetch('audio/frases.json').then(r => r.json()).then(j => Object.assign(FRASES, j)).catch(() => {});
+
+function hablarNavegador(texto) {
+  if (!window.speechSynthesis || !texto) return;
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = 'es-ES';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+let cola = [];
+
+function decir(id, respaldo) {
+  const texto = FRASES[id] || respaldo;
+  cola = [];
+  try { window.speechSynthesis?.cancel(); } catch (e) {}
+  voz.pause();
+  voz.src = `audio/${id}.mp3`;
+  voz.play().catch(() => hablarNavegador(texto));
+}
+
+// Guía por voz de las bandas: audios de web/audio/ayuda/, en cola (si uno falta, se salta)
+const AYUDA = id => `audio/ayuda/${id}.mp3`;
+// Qué audios suenan en cada momento (cambia aquí los ficheros si alguno no encaja)
+const GUIA_VOZ = {
+  flancoCamara: ['03_plantilla'],                         // al abrir la cámara con guía del flanco
+  bandasEntrada: ['01_intro'],                            // cada vez que se entra en Bandas
+  bandasPrimeraFoto: ['05_moneda', '06_movil', '07_foto'], // una sola vez, antes de la primera foto de banda
+};
+let explicacionMonedaDada = false;
+
+// Safari solo deja sonar audio si el primer play() sale de un toque: lo desbloqueamos en el primer toque
+document.addEventListener('pointerdown', function desbloquear() {
+  voz.muted = true;
+  voz.src = AYUDA('02_rueda_DI');
+  voz.play().then(() => { voz.pause(); voz.muted = false; }).catch(() => { voz.muted = false; });
+}, { once: true });
+const AUDIO_RUEDA = { DI: '02_rueda_DI', DD: '11_rueda_DD', TI: '12_rueda_TI', TD: '13_rueda_TD' };
+const AUDIO_ZONA = { interior: '04_zona_interior', centro: '08_zona_centro', exterior: '09_zona_exterior' };
+const ZONAS = ['interior', 'centro', 'exterior'];
+const FOTOS_BANDA = {};
+
+function siguienteCola() {
+  const src = cola.shift();
+  if (!src) return;
+  voz.pause();
+  voz.src = src;
+  voz.play().catch(siguienteCola);
+}
+voz.addEventListener('ended', siguienteCola);
+
+function reproducirCola(ids) {
+  try { window.speechSynthesis?.cancel(); } catch (e) {}
+  cola = ids.map(AYUDA);
+  siguienteCola();
+}
+
+function guiarSiguienteBanda(posActual) {
+  let sig = null;
+  for (const p of POSICIONES) {
+    const z = ZONAS.find(z => !FOTOS_BANDA[p]?.[z]);
+    if (z) { sig = { pos: p, zona: z }; break; }
+  }
+  if (!sig) return reproducirCola(['10_rueda_lista', '15_fin']);
+  if (sig.pos === posActual) return reproducirCola([AUDIO_ZONA[sig.zona]]);
+  reproducirCola(['10_rueda_lista', AUDIO_RUEDA[sig.pos], AUDIO_ZONA[sig.zona]]);
+}
+
 const state = {
   id: null,
   matricula: '',
@@ -149,6 +220,10 @@ function ir(n) {
     s.classList.toggle('active', k === n);
     s.classList.toggle('done', k < n);
   });
+  if (n === 3) {
+    const sig = POSICIONES.map(p => ({ pos: p, zona: ZONAS.find(z => !FOTOS_BANDA[p]?.[z]) })).find(x => x.zona);
+    reproducirCola(sig ? [...GUIA_VOZ.bandasEntrada, AUDIO_RUEDA[sig.pos], AUDIO_ZONA[sig.zona]] : GUIA_VOZ.bandasEntrada);
+  }
   if (n === 5) cargarInforme();
   window.scrollTo(0, 0);
 }
@@ -186,7 +261,86 @@ $('#btn-empezar').addEventListener('click', async () => {
   }
 });
 
+$('#in-matricula').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#btn-empezar').click(); }
+});
+
 /* ---------------- 2 · Flancos (N2) ---------------- */
+
+function resetEstado(card, texto) {
+  const st = $('.state', card);
+  st.textContent = texto;
+  st.className = 'state muted';
+}
+
+/* Cámara con guía: el recepcionista encaja la rueda en el círculo y se envía solo ese recorte */
+
+const cam = { stream: null, resolver: null };
+
+async function fotoConGuia(texto) {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    alert('Este navegador no permite abrir la cámara desde la página. Usa «Subir foto».');
+    return null;
+  }
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false,
+    });
+  } catch (e) {
+    alert('No se pudo abrir la cámara (¿HTTPS y permisos?): ' + e.message);
+    return null;
+  }
+  const v = $('#cam-video');
+  v.srcObject = cam.stream;
+  $('#cam-texto').textContent = texto;
+  $('#cam-modal').hidden = false;
+  await v.play().catch(() => {});
+  return new Promise(res => { cam.resolver = res; });
+}
+
+function cerrarCam(blob) {
+  cam.stream?.getTracks().forEach(t => t.stop());
+  cam.stream = null;
+  $('#cam-modal').hidden = true;
+  const res = cam.resolver; cam.resolver = null;
+  if (res) res(blob);
+}
+
+async function capturarCirculo() {
+  const v = $('#cam-video');
+  const vw = v.videoWidth, vh = v.videoHeight;
+  const caja = v.getBoundingClientRect();
+  const escala = Math.max(caja.width / vw, caja.height / vh); // object-fit: cover
+  const rVideo = ($('.cam-circulo').getBoundingClientRect().width / 2) / escala * 1.04;
+  let fuente = v, W = vw, H = vh;
+  try { // foto a resolución completa si el navegador lo permite (Chrome Android)
+    if (window.ImageCapture) {
+      const bmp = await createImageBitmap(await new ImageCapture(cam.stream.getVideoTracks()[0]).takePhoto());
+      if (Math.abs(bmp.width / bmp.height - vw / vh) < 0.02) { fuente = bmp; W = bmp.width; H = bmp.height; }
+    }
+  } catch (e) {}
+  const r = Math.min(rVideo * W / vw, W / 2, H / 2);
+  const lado = Math.round(2 * r);
+  const c = document.createElement('canvas');
+  c.width = c.height = lado;
+  c.getContext('2d').drawImage(fuente, W / 2 - r, H / 2 - r, 2 * r, 2 * r, 0, 0, lado, lado);
+  return c;
+}
+
+function brillo(canvas) {
+  const m = document.createElement('canvas'); m.width = m.height = 64;
+  const ctx = m.getContext('2d'); ctx.drawImage(canvas, 0, 0, 64, 64);
+  const d = ctx.getImageData(0, 0, 64, 64).data;
+  let t = 0; for (let i = 0; i < d.length; i += 4) t += (d[i] + d[i + 1] + d[i + 2]) / 3;
+  return t / (d.length / 4);
+}
+
+$('#cam-cancelar').addEventListener('click', () => cerrarCam(null));
+$('#cam-disparar').addEventListener('click', async () => {
+  const c = await capturarCirculo();
+  if (brillo(c) < 20 && confirm('La foto ha salido muy oscura. ¿Quieres repetirla?')) return;
+  c.toBlob(b => cerrarCam(b), 'image/jpeg', 0.95);
+});
 
 function montarFlancos() {
   const cont = $('#flancos');
@@ -194,10 +348,11 @@ function montarFlancos() {
     const card = $('#tpl-flanco').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
     const input = $('input[type=file]', card);
-    input.addEventListener('change', async () => {
-      if (!input.files[0]) return;
+    const enviarFlanco = async (fichero, guia) => {
       setEstado(card, 'Leyendo…', 'busy');
-      const fd = new FormData(); fd.append('foto', input.files[0]);
+      const fd = new FormData();
+      fd.append('foto', fichero, fichero.name || 'flanco.jpg');
+      if (guia) fd.append('guia', guia);
       try {
         const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
         state.neumaticos[pos].n2 = n2;
@@ -209,6 +364,13 @@ function montarFlancos() {
         setEstado(card, 'Error: rellena a mano', 'err');
       }
       $('.data', card).hidden = false;
+      $('.descartar', card).hidden = false;
+    };
+    input.addEventListener('change', () => { if (input.files[0]) enviarFlanco(input.files[0]); });
+    $('.guia', card).addEventListener('click', async () => {
+      reproducirCola(GUIA_VOZ.flancoCamara);
+      const foto = await fotoConGuia(`${pos} · Flanco exterior (el del DOT): rueda dentro del círculo amarillo, llanta en el discontinuo`);
+      if (foto) enviarFlanco(foto, 'circulo');
     });
     $('.save', card).addEventListener('click', async () => {
       const body = { medida: $('[name=medida]', card).value.trim(), dot: $('[name=dot]', card).value.trim() };
@@ -217,6 +379,17 @@ function montarFlancos() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
+    });
+    $('.descartar', card).addEventListener('click', async () => {
+      try { await api('DELETE', `/inspeccion/${state.id}/flanco/${pos}`); } catch (e) {}
+      state.neumaticos[pos].n2 = null;
+      if (state.neumaticos[pos].manual) { delete state.neumaticos[pos].manual.medida; delete state.neumaticos[pos].manual.dot; }
+      input.value = '';
+      $('[name=medida]', card).value = '';
+      $('[name=dot]', card).value = '';
+      $('.data', card).hidden = true;
+      $('.descartar', card).hidden = true;
+      resetEstado(card, 'Sin foto');
     });
     cont.appendChild(card);
   });
@@ -236,6 +409,7 @@ function montarBandas() {
     const card = $('#tpl-banda').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
     const fotos = {};  // zona -> fichero
+    FOTOS_BANDA[pos] = fotos;
     const medir = async () => {
       const orden = ['interior', 'centro', 'exterior'].filter(z => fotos[z]);
       if (!orden.length) return;
@@ -245,18 +419,27 @@ function montarBandas() {
         const n3 = await api('POST', `/inspeccion/${state.id}/banda/${pos}`, fd);
         state.neumaticos[pos].n3 = n3;
         ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = n3.profundidad_mm?.[z] ?? ''; });
-        if (n3.errores?.length) setEstado(card, n3.errores[0], 'busy');
+        if (n3.errores?.length) { setEstado(card, n3.errores[0], 'busy'); reproducirCola(['14_repetir']); }
         else setEstado(card, `Medido (confianza ${n3.confianza ?? '?'})`, 'ok');
       } catch (e) {
         setEstado(card, 'Error: mide a mano', 'err');
       }
       $('.data', card).hidden = false;
+      $('.descartar', card).hidden = false;
       pintarSemaforo(card);
     };
+    $$('.zonas-foto label', card).forEach(label => label.addEventListener('click', e => {
+      if (explicacionMonedaDada) return;
+      explicacionMonedaDada = true;
+      e.preventDefault();
+      reproducirCola(GUIA_VOZ.bandasPrimeraFoto);
+      setEstado(card, 'Escucha cómo hacer la foto y vuelve a pulsar la zona', 'busy');
+    }));
     $$('input[type=file]', card).forEach(input => input.addEventListener('change', () => {
       if (!input.files[0]) return;
       fotos[input.dataset.zona] = input.files[0];
       input.parentElement.classList.add('hecha');
+      guiarSiguienteBanda(pos);
       // Se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido antes)
       if (Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) medir();
       else setEstado(card, `${Object.keys(fotos).length}/3 fotos`, 'busy');
@@ -270,6 +453,18 @@ function montarBandas() {
         state.neumaticos[pos].manual = { ...(state.neumaticos[pos].manual || {}), ...body };
         setEstado(card, 'Corregido a mano', 'ok');
       } catch (e) { setEstado(card, 'Error al guardar', 'err'); }
+    });
+    $('.descartar', card).addEventListener('click', async () => {
+      try { await api('DELETE', `/inspeccion/${state.id}/banda/${pos}`); } catch (e) {}
+      state.neumaticos[pos].n3 = null;
+      if (state.neumaticos[pos].manual) delete state.neumaticos[pos].manual.profundidad_mm;
+      Object.keys(fotos).forEach(z => delete fotos[z]);
+      $$('input[type=file]', card).forEach(i => { i.value = ''; i.parentElement.classList.remove('hecha'); });
+      ['interior', 'centro', 'exterior'].forEach(z => { $(`[name=${z}]`, card).value = ''; });
+      $('.semaforo', card).innerHTML = '';
+      $('.data', card).hidden = true;
+      $('.descartar', card).hidden = true;
+      resetEstado(card, 'Sin fotos');
     });
     cont.appendChild(card);
   });
@@ -313,6 +508,7 @@ function irATramo(i) {
   const t = TRAMOS[i];
   rec.tramos.push({ tramo: t.id, t_inicio: +((performance.now() - rec.t0) / 1000).toFixed(1) });
   $('#rec-instr').textContent = t.txt;
+  decir(t.id, t.txt);
   $('#rec-dot').setAttribute('cx', t.x);
   $('#rec-dot').setAttribute('cy', t.y);
   pintarProgreso();
@@ -347,6 +543,7 @@ function pararGrabacion() {
   rec.idx = TRAMOS.length; pintarProgreso();
   $('#rec-time').classList.remove('on');
   $('#rec-instr').textContent = 'Vuelta completa. Revisa el vídeo y pulsa «Analizar».';
+  decir('fin', 'Vuelta completa. Revisa el vídeo y pulsa analizar.');
   $('#btn-rec').textContent = 'Grabar';
   $('#btn-next').disabled = true;
 }
