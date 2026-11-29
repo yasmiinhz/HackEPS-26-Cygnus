@@ -17,3 +17,5 @@ datos_app/
 # datos de Rodi: no subir a GitHub
 data/
 debug/
+certs/
+.vscode/

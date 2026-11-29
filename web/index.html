@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f2328">
   <title>Rodi Vision</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <header class="topbar">
@@ -112,10 +112,45 @@
     </section>
   </main>
 
+  <!-- Cámara con plantilla circular para el flanco (N2) -->
+  <div id="cam" class="cam" hidden>
+    <video id="cam-video" playsinline muted autoplay></video>
+    <svg id="cam-guia" class="cam-guia" aria-hidden="true">
+      <defs>
+        <mask id="cam-mascara">
+          <rect width="100%" height="100%" fill="#fff"/>
+          <circle id="cam-hueco" fill="#000"/>
+        </mask>
+      </defs>
+      <rect width="100%" height="100%" class="cam-fuera" mask="url(#cam-mascara)"/>
+      <!-- Bandas: el neumático (arco grande, visto de lado) y la moneda saliendo de la ranura -->
+      <circle id="cam-banda-rueda" class="cam-banda-rueda"/>
+      <text id="cam-txt-rueda" class="cam-txt" text-anchor="middle">Neumático</text>
+      <text id="cam-txt-moneda" class="cam-txt" text-anchor="middle">Moneda 1 €</text>
+      <circle id="cam-neumatico" class="cam-neumatico"/>
+      <circle id="cam-llanta" class="cam-llanta"/>
+      <path id="cam-cruz" class="cam-cruz"/>
+      <circle id="cam-detectado" class="cam-detectado" style="display:none"/>
+    </svg>
+    <div class="cam-top">
+      <b id="cam-titulo">Flanco</b>
+      <span id="cam-nivel" class="cam-nivel" hidden></span>
+    </div>
+    <div class="cam-bottom">
+      <div id="cam-instr" class="cam-instr">De frente a la rueda: el neumático en el círculo amarillo y la llanta en el blanco.</div>
+      <div id="cam-estado" class="cam-estado">Esperando a la cámara…</div>
+      <div class="cam-botones">
+        <button id="cam-cerrar" class="btn small">Cancelar</button>
+        <button id="cam-disparo" class="cam-disparo" aria-label="Hacer foto" disabled></button>
+        <span></span>
+      </div>
+    </div>
+  </div>
+
   <template id="tpl-flanco">
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin foto</span></header>
-      <label class="btn small"><input type="file" accept="image/*" capture="environment" hidden>Hacer foto</label>
+      <button class="btn small foto">Hacer foto</button>
       <div class="data" hidden>
         <label class="field"><span>Medida</span><input name="medida" placeholder="205/55 R16 91V"></label>
         <label class="field"><span>DOT (semana y año)</span><input name="dot" placeholder="3423" inputmode="numeric"></label>
@@ -128,9 +163,9 @@
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin fotos</span></header>
       <div class="zonas-foto">
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="interior" hidden>Interior</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="centro" hidden>Centro</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="exterior" hidden>Exterior</label>
+        <button class="btn small" data-zona="interior">Interior</button>
+        <button class="btn small" data-zona="centro">Centro</button>
+        <button class="btn small" data-zona="exterior">Exterior</button>
       </div>
       <div class="data" hidden>
         <div class="zones">
@@ -144,6 +179,6 @@
     </article>
   </template>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

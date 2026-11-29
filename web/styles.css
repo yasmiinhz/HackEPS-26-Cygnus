@@ -110,6 +110,40 @@ h1 { font-size: 22px; margin: 8px 0 4px; }
 .fallback { display: block; margin-top: 14px; }
 .fallback input { margin-top: 6px; }
 
+/* Cámara con plantilla circular (flancos) */
+.cam { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; }
+.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam-guia { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cam-fuera { fill: rgba(0,0,0,.55); }
+.cam-neumatico { fill: none; stroke: var(--yellow); stroke-width: 3; stroke-dasharray: 10 6; }
+.cam-llanta { fill: none; stroke: rgba(255,255,255,.8); stroke-width: 2; stroke-dasharray: 6 6; }
+.cam-cruz { stroke: rgba(255,255,255,.7); stroke-width: 1.5; }
+.cam.nivelado .cam-neumatico { stroke: var(--correcto); stroke-dasharray: none; }
+.cam-top { position: absolute; top: 0; left: 0; right: 0; padding: 12px 16px; padding-top: calc(12px + env(safe-area-inset-top));
+  display: flex; justify-content: space-between; align-items: center; background: linear-gradient(rgba(0,0,0,.6), transparent); }
+.cam-nivel { padding: 4px 10px; border-radius: 999px; font-size: 14px; font-weight: 600; background: var(--cambiar); }
+.cam-nivel.ok { background: var(--correcto); }
+.cam-bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0,0,0,.75)); }
+.cam-instr { font-size: 15px; font-weight: 600; text-shadow: 0 1px 3px #000; text-align: center; margin-bottom: 12px; }
+.cam-botones { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.cam-botones .btn { background: rgba(255,255,255,.15); color: #fff; border-color: rgba(255,255,255,.4); }
+.cam-disparo { width: 72px; height: 72px; border-radius: 50%; border: 5px solid #fff; background: var(--yellow); cursor: pointer; }
+.cam-disparo:active { transform: scale(.92); }
+.cam-disparo:disabled { background: rgba(255,255,255,.25); border-color: rgba(255,255,255,.5); cursor: not-allowed; }
+.cam-detectado { fill: none; stroke: var(--ilegal); stroke-width: 3; }
+.cam-detectado.ok { stroke: var(--correcto); }
+.cam-estado { text-align: center; font-weight: 700; font-size: 16px; margin: -4px auto 12px; padding: 6px 12px;
+  border-radius: 999px; background: rgba(214,69,69,.85); width: fit-content; max-width: 100%; }
+.cam-estado.ok { background: var(--correcto); }
+.cam-estado[hidden] { display: none; }
+/* Bandas: un solo círculo para la moneda, sin oscurecer tanto el resto */
+.cam.banda .cam-llanta, .cam.banda .cam-detectado, .cam.banda .cam-fuera { display: none; }
+.cam.banda .cam-neumatico { stroke-dasharray: none; stroke-width: 3.5; }
+.cam-banda-rueda, .cam-txt { display: none; }
+.cam.banda .cam-banda-rueda { display: inline; fill: rgba(0,0,0,.35); stroke: #fff; stroke-width: 3; stroke-dasharray: 12 6; }
+.cam.banda .cam-txt { display: inline; fill: #fff; font-size: 14px; font-weight: 700; paint-order: stroke; stroke: rgba(0,0,0,.7); stroke-width: 3px; }
+
 /* Informe */
 table.tabla { width: 100%; border-collapse: collapse; background: #fff; border-radius: var(--radius); overflow: hidden; margin-top: 10px; }
 .tabla th, .tabla td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: 15px; }
