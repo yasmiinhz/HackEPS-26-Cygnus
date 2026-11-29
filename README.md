@@ -292,6 +292,8 @@ python -m vision.n5_ficha VIDEO FICHA.json               # rehace una ficha exis
 ```bash
 python corregir.py --nivel 1 --entrada carpeta/ --salida resultados/
 python corregir.py --nivel 2 --entrada fotos/   --salida resultados/
+python corregir.py --nivel 3 --entrada bandas/  --salida resultados/ [--moneda 50cent]
+python corregir.py --nivel completo --entrada neumaticos/ --salida resultados/
 ```
 
 Escribe un `.json` por elemento con el mismo nombre que la entrada (`img_001.jpg` → `img_001.json`),
@@ -301,7 +303,13 @@ y el motivo en `errores`, y se sigue con el resto.
 - **Nivel 1:** carpeta con un `.txt` por neumático, un `.txt` con un código por línea, un `.csv`
   (`id`, `texto`) o un `.json`.
 - **Nivel 2:** carpeta de fotos del flanco (`.jpg`, `.png`, `.heic`…) o una sola foto.
-- **Nivel 3:** *pendiente de conectar al script.*
+- **Nivel 3:** una foto, una carpeta de fotos (cada foto es un neumático, salvo que el nombre lleve la
+  zona: `neum1_interior.jpg`, `neum1_centro.jpg`… se juntan en `neum1.json`) o una subcarpeta por
+  neumático con 1–3 fotos. `--moneda 50cent` si no se ha usado 1 €.
+- **Flujo completo (N2 → N1 → N3):** una subcarpeta por neumático con la foto del flanco (`flanco` en el
+  nombre, o la única foto sin zona) y 1–3 fotos de la banda con la zona en el nombre. Cada JSON lleva
+  `flanco` (`ResultadoN2` revalidado con N1), `banda` (`ResultadoN3`), `minima_mm`, `estado` y `errores`.
+  Si falla el flanco, la banda se mide igualmente (y al revés).
 
 Tests: `python -m pytest` (`eval/test_corregir.py`, `tests/test_n3.py`).
 
