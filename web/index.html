@@ -51,7 +51,10 @@
       <h1>Bandas</h1>
       <p class="muted" id="protocolo-n3">Una foto por zona (interior, centro y exterior). Mete una moneda de 1 € <b>de canto</b> hasta el fondo de la ranura y haz la foto <b>de frente a la cara de la moneda</b>, a la altura de la banda, con buena luz y sin reflejos. La moneda debe ocupar al menos 1/5 del ancho de la foto.</p>
       <div id="bandas" class="cards"></div>
-      <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
+      <div class="row nav">
+        <button class="btn atras" data-goto="2">← Atrás</button>
+        <button class="btn primary" data-goto="4">Siguiente: vuelta 360°</button>
+      </div>
     </section>
 
     <!-- 4 · Vídeo 360 -->
@@ -98,15 +101,22 @@
         <input id="in-video" type="file" accept="video/*,.mov,.mp4">
       </label>
 
+      <div id="aviso-matricula" class="card aviso" hidden></div>
       <div id="danos" class="cards"></div>
-      <button class="btn primary" data-goto="5">Siguiente: informe</button>
+      <div class="row nav">
+        <button class="btn atras" data-goto="3">← Atrás</button>
+        <button class="btn primary" data-goto="5">Siguiente: informe</button>
+      </div>
     </section>
 
     <!-- 5 · Informe -->
     <section id="screen-5" class="screen" hidden>
       <h1>Informe</h1>
+      <div id="checklist" class="card checklist"></div>
+      <button id="btn-generar" class="btn primary" disabled>Generar informe</button>
       <div id="informe"></div>
       <div class="row">
+        <button class="btn atras" data-goto="4">← Atrás</button>
         <button id="btn-nueva" class="btn">Nueva inspección</button>
       </div>
     </section>
@@ -115,7 +125,11 @@
   <template id="tpl-flanco">
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin foto</span></header>
-      <label class="btn small"><input type="file" accept="image/*" capture="environment" hidden>Hacer foto</label>
+      <div class="slot" data-etiqueta="Flanco">
+        <label class="btn small elegir"><input type="file" accept="image/*" hidden>Hacer o elegir foto</label>
+        <div class="preview" hidden><img alt="Foto del flanco"><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+      </div>
+      <button class="btn small accion" type="button" hidden>Leer flanco</button>
       <div class="data" hidden>
         <label class="field"><span>Medida</span><input name="medida" placeholder="205/55 R16 91V"></label>
         <label class="field"><span>DOT (semana y año)</span><input name="dot" placeholder="3423" inputmode="numeric"></label>
@@ -128,10 +142,20 @@
     <article class="card">
       <header class="card-h"><b class="pos"></b><span class="state muted">Sin fotos</span></header>
       <div class="zonas-foto">
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="interior" hidden>Interior</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="centro" hidden>Centro</label>
-        <label class="btn small"><input type="file" accept="image/*" capture="environment" data-zona="exterior" hidden>Exterior</label>
+        <div class="slot" data-zona="interior" data-etiqueta="Interior">
+          <label class="btn small elegir"><input type="file" accept="image/*" hidden>Interior</label>
+          <div class="preview" hidden><img alt="Foto interior"><span class="cap">Interior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
+        <div class="slot" data-zona="centro" data-etiqueta="Centro">
+          <label class="btn small elegir"><input type="file" accept="image/*" hidden>Centro</label>
+          <div class="preview" hidden><img alt="Foto centro"><span class="cap">Centro</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
+        <div class="slot" data-zona="exterior" data-etiqueta="Exterior">
+          <label class="btn small elegir"><input type="file" accept="image/*" hidden>Exterior</label>
+          <div class="preview" hidden><img alt="Foto exterior"><span class="cap">Exterior</span><button class="quitar" type="button" aria-label="Quitar foto">✕</button></div>
+        </div>
       </div>
+      <button class="btn small accion" type="button" hidden>Medir profundidad</button>
       <div class="data" hidden>
         <div class="zones">
           <label class="field"><span>Interior (mm)</span><input name="interior" inputmode="decimal"></label>
@@ -144,6 +168,7 @@
     </article>
   </template>
 
+  <div id="visor" class="visor" hidden><img alt="Foto ampliada"><span class="cerrar">Toca para cerrar</span></div>
   <script src="app.js"></script>
 </body>
 </html>
