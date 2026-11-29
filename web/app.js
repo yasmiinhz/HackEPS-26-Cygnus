@@ -293,10 +293,11 @@ $('#in-matricula').addEventListener('keydown', e => {
 /* ---------------- 2 · Cámara con plantilla circular (flancos) ---------------- */
 // Misma cámara en la página que la vuelta 360, con un círculo para encajar la rueda.
 // El vídeo se analiza en directo: se busca el borde llanta (clara) / goma (negra) en 64
-// direcciones y se le ajusta un círculo. Solo se deja hacer la foto si ese círculo está
+// direcciones y se le ajusta un círculo. Se marca en verde cuando ese círculo está
 // centrado, tiene el tamaño de la guía y es redondo (de lado se vería ovalado).
 // La foto se recorta al cuadrado del círculo para que el N2 solo vea el neumático.
-// ?libre en la URL desactiva el bloqueo (llantas negras, pruebas).
+// La plantilla es una guía: la foto se puede hacer siempre. Con ?bloquear en la URL solo se deja
+// disparar cuando la rueda está bien colocada.
 
 const RATIO_LLANTA = 0.62;       // llanta / neumático en la guía (16" en un 205/55 R16 ≈ 0,64)
 const LLANTA_MIN = 0.50, LLANTA_MAX = 0.80;  // tamaños de llanta aceptados (relativos al círculo)
@@ -308,7 +309,7 @@ const MAX_INCLINACION = 8;       // grados: eje de la cámara casi horizontal
 const ANALISIS = 160;            // lado (px) de la imagen que se analiza
 const RAYOS = 64;
 const FOTOGRAMAS_OK = 4;         // fotogramas seguidos bien colocada antes de dejar disparar
-const BLOQUEO = !params.has('libre');
+const BLOQUEO = params.has('bloquear');
 
 const RATIO_MONEDA = 0.2;        // bandas: radio del círculo de la moneda / ancho de pantalla (N3 pide ≥ 1/5 del ancho)
 const BORDE_BANDA = 0.45;        // bandas: la goma tapa la moneda a 0,45 radios bajo su centro (≈ 6 mm de dibujo)
