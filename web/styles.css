@@ -150,6 +150,11 @@ table.tabla { width: 100%; border-collapse: collapse; background: #fff; border-r
 .tabla th, .tabla td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: 15px; }
 .tabla th { font-size: 12px; color: var(--muted); text-transform: uppercase; }
 .recomendacion { margin-top: 12px; padding: 14px; border-radius: var(--radius); background: var(--dark); color: var(--yellow); font-weight: 700; }
+.envio-correo { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 12px; }
+.envio-correo p { grid-column: 1 / -1; margin: 0; font-size: 14px; }
+.envio-correo .state.ok { color: var(--correcto); }
+.envio-correo .state.err { color: var(--ilegal); }
+.envio-correo .state.warn { color: var(--cambiar); }
 .tiempo { margin-top: 12px; font-size: 14px; color: var(--muted); }
 
 .zonas-foto { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

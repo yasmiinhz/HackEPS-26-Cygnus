@@ -91,6 +91,8 @@ async function mock(method, path, body) {
   await espera(600);
   const m = path.match(/^\/inspeccion\/[^/]+\/(flanco|banda|neumatico|video360|informe|matricula)\/?([A-Z]{2})?/);
   if (path === '/inspeccion') return { id_inspeccion: 'mock-' + Date.now() };
+  if (path.endsWith('/informe/enviar')) return { estado: body?.mostrar ? 'borrador' : 'enviado', enviado: !body?.mostrar,
+                                                 email: body?.email, adjunto: 'mock.pdf', aviso: null };
   const tipo = m && m[1], pos = m && m[2];
   if (tipo === 'flanco') return {
     nivel: 2, id: `flanco_${pos}`, ancho_mm: 205, perfil_pct: 55, construccion: 'R', construccion_texto: 'radial',
@@ -897,11 +899,42 @@ async function cargarInforme() {
           <td>${n.minima_mm != null ? n.minima_mm.toFixed(1) + ' mm' : '—'}</td><td>${chip(n.estado)}</td></tr>`).join('')}
       </table>
       <div class="recomendacion">Recomendación: ${inf.recomendacion ?? '—'}</div>
-      ${inf.informe_url ? `<a class="btn primary" href="${API + inf.informe_url}" target="_blank">Ver informe PDF</a>` : ''}
+      ${inf.informe_url ? `<a class="btn primary" href="${API + inf.informe_url}" target="_blank">Ver informe PDF</a>
+        <form id="form-correo" class="envio-correo">
+          <input type="email" id="email-cliente" placeholder="correo@cliente.com" required>
+          <button class="btn" type="submit">Enviar por correo</button>
+          <p id="estado-correo" class="muted"></p>
+        </form>` : ''}
       ${state.ficha ? `<p class="muted">Ficha de carrocería: ${state.ficha.danos.length} desperfecto(s) registrados.</p>` : ''}
       ${seg != null ? `<p class="tiempo">Tiempo de inspección: <b>${mmss(seg)}</b> ${seg <= LIMITE_SEG ? '✓ menos de 3 min' : '· más de 3 min'}</p>` : ''}`;
+    $('#form-correo')?.addEventListener('submit', enviarCorreo);
   } catch (e) {
     cont.innerHTML = `<p class="state err">No se pudo generar el informe: ${e.message}</p>`;
+  }
+}
+
+async function enviarCorreo(ev) {
+  ev.preventDefault();
+  const email = $('#email-cliente').value.trim();
+  const estado = $('#estado-correo');
+  const boton = ev.target.querySelector('button');
+  boton.disabled = true;
+  estado.className = 'muted';
+  estado.textContent = 'Enviando… (puede tardar unos segundos)';
+  try {
+    const r = await api('POST', `/inspeccion/${state.id}/informe/enviar`, { email });
+    if (r.estado === 'enviado') {
+      estado.className = 'state ok';
+      estado.textContent = `Informe enviado a ${r.email} (${r.adjunto})`;
+    } else {
+      estado.className = 'state warn';
+      estado.textContent = `En cola, aún no ha salido: ${r.aviso ?? 'Outlook lo enviará al sincronizar'}`;
+    }
+  } catch (e) {
+    estado.className = 'state err';
+    estado.textContent = `No se pudo enviar: ${e.message}`;
+  } finally {
+    boton.disabled = false;
   }
 }
 
