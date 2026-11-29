@@ -159,7 +159,7 @@ def _cuerpo_html(matricula: Optional[str], recomendacion: Optional[str],
         "<p style=\"font-size:11px;color:#888;line-height:1.5\">Este informe se ha elaborado a "
         "partir de la inspección visual del vehículo realizada en nuestro taller y tiene carácter informativo. "
         "Este mensaje y su adjunto van dirigidos exclusivamente a su destinatario. Si lo ha "
-        "recibido por error, le rogamos que nos lo comunique y lo elimine.</p>"
+        "recibido por error, le rogamos que nos lo comunique y lo elimine. Correo con propósito educativo: Reto de Rodi en HackEPS </p>"
         "</div>"
     )
 
