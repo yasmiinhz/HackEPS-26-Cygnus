@@ -146,7 +146,7 @@ const espera = ms => new Promise(r => setTimeout(r, ms));
 
 async function mock(method, path, body) {
   await espera(600);
-  const m = path.match(/^\/inspeccion\/[^/]+\/(flanco|banda|neumatico|video360|informe)\/?([A-Z]{2})?/);
+  const m = path.match(/^\/inspeccion\/[^/]+\/(flanco|banda|neumatico|video360|informe|matricula)\/?([A-Z]{2})?/);
   if (path === '/inspeccion') return { id_inspeccion: 'mock-' + Date.now() };
   const tipo = m && m[1], pos = m && m[2];
   if (tipo === 'flanco') return {
@@ -163,6 +163,7 @@ async function mock(method, path, body) {
              confianza: 'media', metodo: 'mock', errores: [] };
   }
   if (tipo === 'neumatico') return { ok: true, ...body };
+  if (/\/matricula$/.test(path)) return { matricula: body.matricula };
   if (tipo === 'video360') return {
     nivel: 5, id: 'mock', vehiculo: { matricula: state.matricula, modelo: 'Toyota Corolla TS', color: 'Blanco' },
     recorrido: ['frontal', 'lateral_izquierdo', 'trasera', 'lateral_derecho'],
@@ -220,11 +221,15 @@ function ir(n) {
     s.classList.toggle('active', k === n);
     s.classList.toggle('done', k < n);
   });
+<<<<<<< HEAD
   if (n === 3) {
     const sig = POSICIONES.map(p => ({ pos: p, zona: ZONAS.find(z => !FOTOS_BANDA[p]?.[z]) })).find(x => x.zona);
     reproducirCola(sig ? [...GUIA_VOZ.bandasEntrada, AUDIO_RUEDA[sig.pos], AUDIO_ZONA[sig.zona]] : GUIA_VOZ.bandasEntrada);
   }
   if (n === 5) cargarInforme();
+=======
+  if (n === 5) pintarChecklist();
+>>>>>>> origin/main
   window.scrollTo(0, 0);
 }
 
@@ -240,6 +245,13 @@ setInterval(tickTimer, 500);
 
 $$('[data-goto]').forEach(b => b.addEventListener('click', () => ir(+b.dataset.goto)));
 
+// Los pasos de arriba se pueden tocar para saltar a cualquiera (menos a la matrícula, para no
+// crear otra inspección sin querer). Lo hecho en cada pantalla se conserva.
+$$('#steps span').forEach(s => s.addEventListener('click', () => {
+  const n = +s.dataset.step;
+  if (state.id && n >= 2) ir(n);
+}));
+
 /* ---------------- 1 · Matrícula ---------------- */
 
 $('#btn-empezar').addEventListener('click', async () => {
@@ -253,6 +265,7 @@ $('#btn-empezar').addEventListener('click', async () => {
     state.t0 = Date.now();
     $('#hdr-matricula').textContent = mat; $('#hdr-matricula').hidden = false;
     $('#hdr-timer').hidden = false;
+    $('#steps').classList.add('activa');
     ir(2);
   } catch (e) {
     alert('No se pudo crear la inspección: ' + e.message);
@@ -261,9 +274,59 @@ $('#btn-empezar').addEventListener('click', async () => {
   }
 });
 
+<<<<<<< HEAD
 $('#in-matricula').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); $('#btn-empezar').click(); }
 });
+=======
+/* ---------------- Selección de fotos con vista previa ---------------- */
+
+function abrirVisor(src) {
+  $('#visor img').src = src;
+  $('#visor').hidden = false;
+}
+$('#visor').addEventListener('click', () => { $('#visor').hidden = true; });
+
+// Convierte un .slot en un selector de foto: miniatura, ampliar al tocar y quitar con la ✕.
+// onCambio(fichero | null) se llama cada vez que se elige o se quita la foto.
+function crearSlot(slot, onCambio) {
+  const input = $('input[type=file]', slot), elegir = $('.elegir', slot), preview = $('.preview', slot), img = $('img', preview);
+  // Recuadro para cuando el navegador no sabe mostrar la foto (p. ej. HEIC del iPhone en Chrome)
+  const sinVista = document.createElement('div');
+  sinVista.className = 'sin-vista';
+  sinVista.hidden = true;
+  preview.insertBefore(sinVista, img.nextSibling);
+  let url = null, visible = false;
+  const quitar = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = null; visible = false; input.value = ''; img.removeAttribute('src');
+    img.hidden = false; sinVista.hidden = true;
+    preview.hidden = true; elegir.hidden = false;
+    onCambio(null);
+  };
+  img.addEventListener('load', () => { visible = true; img.hidden = false; sinVista.hidden = true; });
+  img.addEventListener('error', () => {
+    if (!url) return;
+    visible = false; img.hidden = true; sinVista.hidden = false;
+  });
+  input.addEventListener('change', () => {
+    const f = input.files[0];
+    if (!f) return;
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(f);
+    const heic = /\.(heic|heif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
+    sinVista.innerHTML = `<span class="ico-foto">📷</span><span><b>${f.name}</b><br>`
+      + `${heic ? 'Foto HEIC: este navegador no puede mostrarla' : 'Este navegador no puede mostrar la foto'}, pero se analizará igual.</span>`;
+    img.hidden = false; sinVista.hidden = true; visible = false;
+    img.src = url;
+    preview.hidden = false; elegir.hidden = true;
+    onCambio(f);
+  });
+  img.addEventListener('click', () => url && visible && abrirVisor(url));
+  $('.quitar', preview).addEventListener('click', e => { e.preventDefault(); quitar(); });
+  return { quitar };
+}
+>>>>>>> origin/main
 
 /* ---------------- 2 · Flancos (N2) ---------------- */
 
@@ -347,12 +410,27 @@ function montarFlancos() {
   POSICIONES.forEach(pos => {
     const card = $('#tpl-flanco').content.firstElementChild.cloneNode(true);
     $('.pos', card).textContent = `${pos} · ${NOMBRE_POS[pos]}`;
+<<<<<<< HEAD
     const input = $('input[type=file]', card);
     const enviarFlanco = async (fichero, guia) => {
       setEstado(card, 'Leyendo…', 'busy');
       const fd = new FormData();
       fd.append('foto', fichero, fichero.name || 'flanco.jpg');
       if (guia) fd.append('guia', guia);
+=======
+    let foto = null;
+    const accion = $('.accion', card);
+    crearSlot($('.slot', card), f => {
+      foto = f;
+      accion.hidden = !f;
+      setEstado(card, f ? 'Foto lista: revísala y pulsa «Leer flanco»' : 'Sin foto', f ? 'busy' : '');
+    });
+    accion.addEventListener('click', async () => {
+      if (!foto) return;
+      accion.disabled = true;
+      setEstado(card, 'Leyendo…', 'busy');
+      const fd = new FormData(); fd.append('foto', foto);
+>>>>>>> origin/main
       try {
         const n2 = await api('POST', `/inspeccion/${state.id}/flanco/${pos}`, fd);
         state.neumaticos[pos].n2 = n2;
@@ -363,6 +441,8 @@ function montarFlancos() {
       } catch (e) {
         setEstado(card, 'Error: rellena a mano', 'err');
       }
+      accion.disabled = false;
+      accion.textContent = 'Volver a leer';
       $('.data', card).hidden = false;
       $('.descartar', card).hidden = false;
     };
@@ -428,6 +508,7 @@ function montarBandas() {
       $('.descartar', card).hidden = false;
       pintarSemaforo(card);
     };
+<<<<<<< HEAD
     $$('.zonas-foto label', card).forEach(label => label.addEventListener('click', e => {
       if (explicacionMonedaDada) return;
       explicacionMonedaDada = true;
@@ -443,7 +524,22 @@ function montarBandas() {
       // Se mide en cuanto están las 3 zonas (o al sacar cada una si ya se había medido antes)
       if (Object.keys(fotos).length === 3 || state.neumaticos[pos].n3) medir();
       else setEstado(card, `${Object.keys(fotos).length}/3 fotos`, 'busy');
+=======
+    const accion = $('.accion', card);
+    $$('.slot', card).forEach(slot => crearSlot(slot, f => {
+      if (f) fotos[slot.dataset.zona] = f; else delete fotos[slot.dataset.zona];
+      const n = Object.keys(fotos).length;
+      accion.hidden = n === 0;
+      accion.textContent = n === 3 ? 'Medir profundidad' : `Medir con ${n} de 3 fotos`;
+      setEstado(card, n ? `${n}/3 fotos: revísalas y pulsa «Medir»` : 'Sin fotos', n ? 'busy' : '');
+>>>>>>> origin/main
     }));
+    accion.addEventListener('click', async () => {
+      accion.disabled = true;
+      await medir();
+      accion.disabled = false;
+      accion.textContent = 'Volver a medir';
+    });
     $$('.zones input', card).forEach(i => i.addEventListener('input', () => pintarSemaforo(card)));
     $('.save', card).addEventListener('click', async () => {
       const num = z => { const v = parseFloat($(`[name=${z}]`, card).value.replace(',', '.')); return isNaN(v) ? null : v; };
@@ -524,6 +620,7 @@ function empezarGrabacion() {
   rec.recorder = new MediaRecorder(rec.stream, opciones);
   rec.recorder.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
   rec.recorder.onstop = () => {
+    $('#btn-repetir').textContent = 'Repetir';
     rec.blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || 'video/webm' });
     $('#rec-preview').src = URL.createObjectURL(rec.blob);
     $('#rec-result').hidden = false;
@@ -565,9 +662,36 @@ async function enviarVideo(fichero, tramos) {
   }
 }
 
+const normMatricula = m => (m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+function comprobarMatricula() {
+  const aviso = $('#aviso-matricula');
+  const leida = state.ficha?.vehiculo?.matricula;
+  if (!leida || normMatricula(leida) === normMatricula(state.matricula)) { aviso.hidden = true; return; }
+  aviso.innerHTML = `
+    <b>¿La matrícula es correcta?</b>
+    <p class="muted">En el vídeo se lee <b>${leida}</b>, pero se introdujo <b>${state.matricula}</b>.</p>
+    <div class="row">
+      <button class="btn small" data-m="${leida}">Usar ${leida}</button>
+      <button class="btn small" data-m="${state.matricula}">Mantener ${state.matricula}</button>
+    </div>`;
+  aviso.hidden = false;
+  $$('button', aviso).forEach(b => b.addEventListener('click', async () => {
+    const m = b.dataset.m;
+    try {
+      const r = await api('PUT', `/inspeccion/${state.id}/matricula`, { matricula: m });
+      state.matricula = r.matricula || m;
+      if (state.ficha) state.ficha.vehiculo.matricula = state.matricula;
+      $('#hdr-matricula').textContent = state.matricula;
+      aviso.hidden = true;
+    } catch (e) { alert('No se pudo cambiar la matrícula: ' + e.message); }
+  }));
+}
+
 function pintarDanos() {
   const f = state.ficha;
   if (!f) return;
+  comprobarMatricula();
   const filas = f.danos.map(d => `
     <tr><td>${d.n}</td><td>${d.pieza.replaceAll('_', ' ')}${d.posicion ? ' · ' + d.posicion.replaceAll('_', ' ') : ''}<br>
       <span class="muted">${d.descripcion}</span></td><td>${chip(d.estado)}</td></tr>`).join('');
@@ -584,9 +708,20 @@ function pintarDanos() {
 $('#btn-cam').addEventListener('click', abrirCamara);
 $('#btn-rec').addEventListener('click', () => (rec.recorder?.state === 'recording' ? pararGrabacion() : empezarGrabacion()));
 $('#btn-next').addEventListener('click', () => irATramo(rec.idx + 1));
-$('#btn-repetir').addEventListener('click', () => { $('#rec-result').hidden = true; rec.idx = -1; pintarProgreso(); });
+$('#btn-repetir').addEventListener('click', () => {
+  $('#rec-result').hidden = true; rec.idx = -1; rec.blob = null; $('#in-video').value = ''; pintarProgreso();
+});
 $('#btn-enviar').addEventListener('click', () => rec.blob && enviarVideo(rec.blob, rec.tramos));
-$('#in-video').addEventListener('change', e => e.target.files[0] && enviarVideo(e.target.files[0], null));
+$('#in-video').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  // Vídeo ya grabado: se enseña antes de analizar (sin tramos de la guía)
+  rec.blob = f; rec.tramos = null;
+  $('#rec-preview').src = URL.createObjectURL(f);
+  $('#btn-repetir').textContent = 'Quitar vídeo';
+  $('#rec-result').hidden = false;
+  $('#rec-result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
 
 /* ---------------- 5 · Informe (N4) ---------------- */
 
@@ -607,6 +742,53 @@ function generarInformeLocal() {
   return { nivel: 4, matricula: state.matricula, neumaticos,
            recomendacion: ejes.length ? `Cambiar el eje ${ejes.join(' y el ')}` : 'Neumáticos en buen estado', informe_url: null, errores: [] };
 }
+
+// ¿Qué falta antes de poder generar el informe? Cuenta lo leído y lo corregido a mano.
+function tieneMedida(pos) {
+  const n = state.neumaticos[pos];
+  return Boolean(n.manual?.medida || (n.n2 && n.n2.ancho_mm != null));
+}
+function tieneProfundidad(pos) {
+  const n = state.neumaticos[pos];
+  const valores = Object.values(n.manual?.profundidad_mm || n.n3?.profundidad_mm || {});
+  return valores.some(v => v != null && !isNaN(v));
+}
+
+function pintarChecklist() {
+  const faltanFlancos = POSICIONES.filter(p => !tieneMedida(p));
+  const faltanBandas = POSICIONES.filter(p => !tieneProfundidad(p));
+  const items = [
+    { ok: !faltanFlancos.length, paso: 2, titulo: `Flancos ${4 - faltanFlancos.length}/4`,
+      detalle: faltanFlancos.length ? `Falta la medida de: ${faltanFlancos.join(', ')}` : 'Medida de los 4 neumáticos' },
+    { ok: !faltanBandas.length, paso: 3, titulo: `Bandas ${4 - faltanBandas.length}/4`,
+      detalle: faltanBandas.length ? `Falta la profundidad de: ${faltanBandas.join(', ')}` : 'Profundidad de los 4 neumáticos' },
+    { ok: Boolean(state.ficha), paso: 4, titulo: 'Vuelta de 360°',
+      detalle: state.ficha ? `${state.ficha.danos?.length ?? 0} desperfecto(s) en la ficha` : 'Falta grabar o subir el vídeo y analizarlo' },
+  ];
+  const completo = items.every(i => i.ok);
+  $('#checklist').innerHTML = `
+    <b>${completo ? 'Todo listo para generar el informe' : 'Antes de generar el informe, completa:'}</b>
+    <ul>${items.map(i => `
+      <li class="${i.ok ? 'ok' : 'falta'}">
+        <span class="ico">${i.ok ? '✓' : '!'}</span>
+        <span class="txt">${i.titulo}<small>${i.detalle}</small></span>
+        ${i.ok ? '' : `<button class="btn small ir" data-paso="${i.paso}">Ir</button>`}
+      </li>`).join('')}
+    </ul>
+    ${completo ? '' : '<p class="muted">Si un nivel no lee bien la foto, puedes escribir el dato a mano y pulsar «Guardar corrección».</p>'}`;
+  $$('#checklist .ir').forEach(b => b.addEventListener('click', () => ir(+b.dataset.paso)));
+  const boton = $('#btn-generar');
+  boton.disabled = !completo;
+  boton.textContent = $('#informe').innerHTML.trim() ? 'Volver a generar el informe' : 'Generar informe';
+}
+
+$('#btn-generar').addEventListener('click', async () => {
+  const boton = $('#btn-generar');
+  boton.disabled = true;
+  await cargarInforme();
+  boton.disabled = false;
+  boton.textContent = 'Volver a generar el informe';
+});
 
 async function cargarInforme() {
   const cont = $('#informe');

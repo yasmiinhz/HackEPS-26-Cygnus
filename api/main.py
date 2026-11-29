@@ -233,6 +233,29 @@ def corregir_neumatico(id_inspeccion: str, pos: str, correccion: dict):
     return {"posicion": pos, "manual": insp.neumaticos[pos].manual}
 
 
+class CambioMatricula(BaseModel):
+    matricula: str
+
+
+@app.put("/inspeccion/{id_inspeccion}/matricula")
+def cambiar_matricula(id_inspeccion: str, datos: CambioMatricula):
+    """El recepcionista confirma la matrícula buena (p. ej. si la del vídeo no coincide con la tecleada).
+    Se actualiza en la inspección y en la ficha del N5; la ficha se vuelve a pintar sin llamar a Gemini."""
+    insp = _inspeccion(id_inspeccion)
+    insp.matricula = datos.matricula.strip().upper()
+    if insp.ficha is not None:
+        insp.ficha.vehiculo.matricula = insp.matricula
+        generar_ficha = _funcion("vision.n5_ficha", "generar_ficha")
+        video = next(iter(sorted((SUBIDAS / id_inspeccion).glob("video360.*"))), None)
+        if generar_ficha is not None and video is not None:
+            try:  # las cajas ya están calculadas: localizar=None no hace ninguna llamada
+                generar_ficha(video, insp.ficha, carpeta=FICHAS / id_inspeccion, localizar=None)
+                insp.ficha.ficha_url = f"/fichas/{id_inspeccion}/ficha.html"
+            except Exception:
+                traceback.print_exc()
+    return {"matricula": insp.matricula, "ficha_url": insp.ficha.ficha_url if insp.ficha else None}
+
+
 @app.post("/inspeccion/{id_inspeccion}/video360", response_model=FichaN5)
 def subir_video360(id_inspeccion: str, video: UploadFile = File(...), tramos: Optional[str] = Form(None)):
     insp = _inspeccion(id_inspeccion)
