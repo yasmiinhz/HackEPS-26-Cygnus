@@ -183,13 +183,20 @@ def subir_banda(id_inspeccion: str, pos: str, fotos: list[UploadFile] = File(...
     insp, pos = _inspeccion(id_inspeccion), _posicion(pos)
     if not 1 <= len(fotos) <= 3:
         raise HTTPException(422, "Hay que enviar de 1 a 3 fotos de la banda")
-    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{i + 1}")) for i, f in enumerate(fotos)]
+    # La app manda cada foto como "interior_xxx.jpg", "centro_xxx.jpg"...: así el N3 sabe la zona
+    # de cada una aunque falte alguna (sin esto, 2 fotos = interior y exterior, 1 foto = centro).
+    zonas = [next((z for z in ("interior", "centro", "exterior") if (f.filename or "").lower().startswith(z)), None)
+             for f in fotos]
+    rutas = [str(_guardar(f, SUBIDAS / id_inspeccion, f"banda_{pos}_{zonas[i] or i + 1}")) for i, f in enumerate(fotos)]
     analizar_n3 = _funcion("vision.n3_dibujo", "analizar_n3")
     if analizar_n3 is None:
         resultado = ResultadoN3(id=f"neum_{pos}", errores=["N3 aún no implementado: mide a mano con el profundímetro"])
     else:
         try:
-            resultado = _como(ResultadoN3, analizar_n3(rutas))
+            if all(zonas):
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}", zonas=zonas))
+            else:
+                resultado = _como(ResultadoN3, analizar_n3(rutas, id_elemento=f"neum_{pos}"))
         except Exception as e:
             traceback.print_exc()
             resultado = ResultadoN3(id=f"neum_{pos}", errores=[f"N3 falló: {type(e).__name__}: {e}"])
