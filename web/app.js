@@ -253,7 +253,7 @@ function tickTimer() {
   el.classList.toggle('warn', seg > LIMITE_SEG * 0.8 && seg <= LIMITE_SEG);
   el.classList.toggle('over', seg > LIMITE_SEG);
 }
-setInterval(tickTimer, 500);
+// El cronómetro de la cabecera está oculto; el tiempo total sigue saliendo en el informe.
 
 $$('[data-goto]').forEach(b => b.addEventListener('click', () => ir(+b.dataset.goto)));
 
@@ -276,7 +276,6 @@ $('#btn-empezar').addEventListener('click', async () => {
     state.matricula = mat;
     state.t0 = Date.now();
     $('#hdr-matricula').textContent = mat; $('#hdr-matricula').hidden = false;
-    $('#hdr-timer').hidden = false;
     $('#steps').classList.add('activa');
     ir(2);
   } catch (e) {
