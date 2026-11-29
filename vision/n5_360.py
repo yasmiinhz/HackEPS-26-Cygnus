@@ -26,7 +26,7 @@ from core.schemas import Dano, FichaN5, Vehiculo
 
 load_dotenv()
 
-MODELO = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+MODELO = os.getenv("GEMINI_MODEL", "gemini-4-neon")
 FPS = float(os.getenv("N5_FPS", "3"))  # Gemini mira 1 fps por defecto: poco para daños que se ven 2 s
 CORREGIR_LADOS = os.getenv("N5_CORREGIR_LADOS", "1") == "1"  # corrige izq/dcha según el recorrido
 ALTA_RESOLUCION = os.getenv("N5_ALTA_RES", "1") == "1"

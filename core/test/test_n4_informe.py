@@ -274,6 +274,30 @@ class TestCorreccionesManuales(unittest.TestCase):
         n = generar({"DI": {"profundidad_mm": {"interior": 3, "centro": 4, "exterior": 5}}})["neumaticos"][0]
         self.assertEqual((n["minima_mm"], n["estado"]), (3.0, "planificar"))
 
+    def test_zonas_manuales_mandan_sobre_el_n3(self):
+        entrada = {"DI": {"banda": banda(1.5, 1.5, 1.5),
+                          "profundidad_mm": {"interior": 5, "centro": 5, "exterior": 5}}}
+        n = generar(entrada)["neumaticos"][0]
+        self.assertEqual((n["minima_mm"], n["estado"]), (5.0, "correcto"))
+
+    def test_confianza_baja_no_se_usa(self):
+        informe = generar({"DI": {"flanco": flanco(), "banda": banda(1.5, 1.5, 1.5) | {"confianza": "baja"}}})
+        di = informe["neumaticos"][0]
+        self.assertEqual((di["minima_mm"], di["estado"], di["profundidad_mm"]), (None, None, None))
+        self.assertTrue(any("poco fiable" in e for e in informe["errores"]))
+        self.assertNotIn("ilegal", informe["recomendacion"] or "")
+
+    def test_confianza_baja_corregida_a_mano(self):
+        entrada = {"DI": {"banda": banda(1.5, 1.5, 1.5) | {"confianza": "baja"},
+                          "profundidad_mm": {"interior": 1.5, "centro": 1.5, "exterior": 1.5}}}
+        informe = generar(entrada)
+        self.assertEqual(informe["neumaticos"][0]["estado"], "ilegal")
+        self.assertFalse(any("poco fiable" in e for e in informe["errores"]))
+
+    def test_confianza_media_si_se_usa(self):
+        n = generar({"DI": {"banda": banda(2.5, 2.5, 2.5) | {"confianza": "media"}}})["neumaticos"][0]
+        self.assertEqual((n["minima_mm"], n["estado"]), (2.5, "cambiar"))
+
     def test_zonas_manuales_no_validas(self):
         informe = generar({"DI": {"minima_mm": 5, "profundidad_mm": {"interior": 40}}})
         self.assertIsNone(informe["neumaticos"][0]["profundidad_mm"])
@@ -310,6 +334,14 @@ class TestSalida(unittest.TestCase):
         for texto in ("6494 MGP", "28/11/2026", "Cambiar el eje trasero.", "4,8 mm", "Interior<b>4,8 mm</b>"):
             with self.subTest(texto=texto):
                 self.assertIn(texto, html)
+
+    def test_html_sin_errores_internos(self):
+        """Los errores técnicos son para recepción (la app), no para el informe del cliente."""
+        informe = generar({"DI": {"flanco": flanco("texto ilegible"), "banda": banda(7, 7, 7)}})
+        self.assertIn("DI: medida del neumático no leída", informe["errores"])
+        html = renderizar_html(informe, fecha="28/11/2026")
+        self.assertNotIn("medida del neumático no leída", html)
+        self.assertNotIn("Notas de la inspección", html)
 
     def test_guardar_html(self):
         with tempfile.TemporaryDirectory() as tmp:

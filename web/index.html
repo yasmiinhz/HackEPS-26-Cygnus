@@ -49,7 +49,11 @@
     <!-- 3 · Bandas -->
     <section id="screen-3" class="screen" hidden>
       <h1>Bandas</h1>
-      <p class="muted" id="protocolo-n3">Una foto por zona (interior, centro y exterior). Mete una moneda de 1 € <b>de canto</b> hasta el fondo de la ranura y haz la foto <b>de frente a la cara de la moneda</b>, a la altura de la banda, con buena luz y sin reflejos. La moneda debe ocupar al menos 1/5 del ancho de la foto.</p>
+      <p class="muted" id="protocolo-n3">Una foto por zona (interior, centro y exterior). Mete una moneda de 1 € o de 50 céntimos (elígela abajo) <b>de canto</b> hasta el fondo de la ranura y haz la foto <b>de frente a la cara de la moneda</b>, a la altura de la banda, con buena luz y sin reflejos. La moneda debe ocupar al menos 1/5 del ancho de la foto.</p>
+      <label class="field">
+        <span>Moneda</span>
+        <select id="in-moneda"><option value="50cent">50 céntimos</option><option value="1eur">1 €</option></select>
+      </label>
       <div id="bandas" class="cards"></div>
       <div class="row nav">
         <button class="btn atras" data-goto="2">← Atrás</button>
@@ -216,6 +220,6 @@
   </template>
 
   <div id="visor" class="visor" hidden><img alt="Foto ampliada"><span class="cerrar">Toca para cerrar</span></div>
-  <script src="app.js?v=0528"></script>
+  <script src="app.js?v=0529"></script>
 </body>
 </html>

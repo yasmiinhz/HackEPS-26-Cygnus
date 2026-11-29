@@ -119,12 +119,61 @@ def test_moneda_50_centimos(tmp_path, prof):
     assert r["profundidad_mm"]["centro"] == pytest.approx(prof, abs=0.3)
 
 
-def test_moneda_equivocada_da_otra_medida(tmp_path):
-    """Con 50 céntimos medidos como 1 € la profundidad sale ~4 % menor: hay que indicar la moneda."""
+def test_50_centimos_indicada_como_1_euro_se_rechaza(tmp_path):
+    """Medida como 1 € saldría ~4 % menor: el color (sin centro plateado) lo delata."""
     foto = _foto(tmp_path, "m50", profundidades=(8.0,), moneda="50cent", semilla=5)
-    bien = analizar_n3([foto], zonas=["centro"], moneda="50cent")["profundidad_mm"]["centro"]
-    mal = analizar_n3([foto], zonas=["centro"])["profundidad_mm"]["centro"]
-    assert mal == pytest.approx(bien * 23.25 / 24.25, abs=0.15)
+    r = analizar_n3([foto], zonas=["centro"])
+    _comprobar_contrato(r)
+    assert r["profundidad_mm"]["centro"] is None
+    assert any("no parece de 1 €" in e for e in r["errores"])
+
+
+def test_1_euro_indicada_como_50_centimos_se_rechaza(tmp_path):
+    foto = _foto(tmp_path, "m1", profundidades=(5.0,), semilla=5)
+    r = analizar_n3([foto], zonas=["centro"], moneda="50cent")
+    _comprobar_contrato(r)
+    assert r["profundidad_mm"]["centro"] is None
+    assert any("parece de 1 €" in e for e in r["errores"])
+
+
+@pytest.mark.parametrize("moneda", ["1eur", "50cent"])
+def test_moneda_de_2_euros_no_da_medida_falsa(tmp_path, moneda):
+    """Su centro dorado parece una moneda entera y daba una profundidad falsa (p. ej. 1,5 mm con 5 mm)."""
+    foto = _foto(tmp_path, f"m2_{moneda}", profundidades=(5.0,), moneda="2eur", semilla=5)
+    r = analizar_n3([foto], zonas=["centro"], moneda=moneda)
+    _comprobar_contrato(r)
+    assert r["profundidad_mm"]["centro"] is None
+    assert any("parece una moneda de 2 €" in e for e in r["errores"])
+
+
+def test_dedo_sobre_la_moneda_no_parece_2_euros():
+    """Un pulgar (piel, tan poco amarilla como la plata) tapando más de media parte de arriba del
+    borde de una de 50 cts hacía que pareciera una de 2 € (pasó en una foto real)."""
+    import numpy as np
+
+    img = np.full((600, 600, 3), 45, np.uint8)
+    cv2.circle(img, (300, 300), 150, (70, 165, 205), -1, cv2.LINE_AA)  # 50 cts: toda dorada
+    puntos = [(300 + rr * np.cos(np.radians(a)), 300 + rr * np.sin(np.radians(a)))
+              for a in range(225, 331, 3) for rr in (97, 172)]
+    cv2.fillConvexPoly(img, cv2.convexHull(np.array(puntos, np.float32).astype(np.int32)), (140, 165, 215))
+    lab = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), 1.2)
+    m = n3_dibujo.Moneda(300.0, 300.0, 150.0, ((300.0, 300.0), (300.0, 300.0), 0.0), 1.0, 300.0, 100.0, 150.0,
+                         45.0, 1.0, 0.8)
+    n3_dibujo._comprobar_tipo_moneda(lab, m, "50cent", "Foto")  # no lanza: es de 50 cts
+
+
+@pytest.mark.parametrize("prof,semilla,arco", [(3.5, 2, (150, 250)), (5.0, 3, (-70, 30)), (7.0, 4, (190, 330))])
+def test_sombra_del_listel_no_encoge_el_circulo(tmp_path, prof, semilla, arco):
+    """Con luz lateral, la pared interior del borde en relieve queda en sombra en un lado: el círculo
+    salía un 3-4 % pequeño y desplazado y la profundidad, hasta 1 mm mal."""
+    img = generar((prof,), radio_px=180, semilla=semilla)
+    cv2.ellipse(img, (800, 540), (169, 169), 0, arco[0], arco[1], (30, 30, 30), 5, cv2.LINE_AA)
+    foto = tmp_path / "listel.jpg"
+    cv2.imwrite(str(foto), img)
+    medidas, err = n3_dibujo.medir_foto(foto, "Foto")
+    assert err is None
+    assert medidas[0].moneda.r == pytest.approx(180, abs=2.7)  # 1,5 %
+    assert medidas[0].mm == pytest.approx(prof, abs=0.25)
 
 
 def test_moneda_no_admitida():
