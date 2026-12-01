@@ -417,4 +417,4 @@ data/                    datos de Rodi (no se sube)
 
 ## Equipo
 
-*(Nombres del equipo.)*
+Yasmin, Nicole, Carla y Gerard - Cygnus
